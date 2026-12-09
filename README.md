@@ -15,7 +15,7 @@ Runs a green-field project through Ink as ten recorded chats, one per milestone,
 | `reload_once.sh` | Restarts one project's pipeline right after its current milestone is saved, to pick up new code. |
 | `watch_all.sh` | Returns on a new failure line in any run log, or after five more milestones. |
 | `upload_done.sh` | Uploads packages of milestones that finished with uploads off. |
-| `roadmap-*.json` | One project each: repository, model, session floor and ceiling, and ten milestones with their goals. |
+| `roadmap.example.json` | The shape of one project's plan: repository, model, session floor and ceiling, and its ten milestones with their goals. Copy it to `roadmap-<project>.json` per project; those files are not kept here. |
 | `fleet.example.json` | Machines, personas and projects for the overlord. Copy to `fleet.json`. |
 | `page/` | Builds the session viewer page from finished packages. |
 

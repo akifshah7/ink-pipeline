@@ -1,0 +1,41 @@
+{
+ "writer_model": "claude-opus-5-5",
+ "min_turns": 4,
+ "max_turns": 12,
+ "floor": {
+  "minutes": 60,
+  "files": 15,
+  "lines": 800
+ },
+ "ceiling": {
+  "minutes": 180
+ },
+ "default_wrap": "run all the tests and fix anything failing, tick off what is now done in FEATURES.md and add anything new we found to it, add an entry to CHANGELOG.md for this session's work, and give you a short summary",
+ "model": "anthropic/fable-5-2",
+ "tries": 1,
+ "project": "myapp",
+ "repo": "https://github.com/OWNER/myapp",
+ "local": "~/Desktop/myapp",
+ "server": "root@box.example",
+ "chat_user": "user",
+ "chat_prefix": "app",
+ "marker": "Cargo.toml",
+ "empty": "an empty Cargo project that prints its name",
+ "about": "<one or two sentences: what the product is>",
+ "trajectories": [
+  {
+   "theme": "<milestone 1 theme>",
+   "goals": "<what this session should get built, in plain words>"
+  },
+  {
+   "theme": "<milestone 2 theme>",
+   "goals": "<what this session should get built, in plain words>"
+  },
+  {
+   "theme": "...",
+   "goals": "... ten milestones in all"
+  }
+ ],
+ "upload": true,
+ "ask": "small"
+}
