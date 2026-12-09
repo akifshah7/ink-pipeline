@@ -1,0 +1,66 @@
+{
+ "project": "minikv",
+ "repo": "https://github.com/akifshah7/minikv",
+ "local": "~/Desktop/minikv",
+ "server": "root@delta.example",
+ "chat_user": "eve",
+ "chat_prefix": "kv",
+ "marker": "go.mod",
+ "empty": "an empty Go module that prints its name",
+ "about": "minikv is a small embedded key-value store in Go that keeps its data in an append-only log, in the spirit of Bitcask, that I am building for myself. I use Go 1.27 on my machine and I work offline, so nothing can be installed or downloaded and only the standard library is there. LIBRARIES.md in the repo lists what is on the machine. The store itself (the log file, the index, recovery, compaction) is written by hand. There is no Bitcask on the machine to compare with, only what we know of how it behaves. The repo keeps a FEATURES.md checklist and a CHANGELOG.md once they exist.",
+ "min_turns": 5,
+ "max_turns": 7,
+ "default_wrap": "run all the tests and fix anything failing, tick off what is now done in FEATURES.md and add anything new we found to it, add an entry to CHANGELOG.md for this session's work, and give you a short summary",
+ "trajectories": [
+  {
+   "theme": "Plan and architecture",
+   "goals": "No features yet. Decide what the store does and does not do compared with Bitcask, the layout of the code (a library plus a small command), how it is tested offline, and that a small interactive shell for typing put, get and delete is there from the start.",
+   "style": "This session is a discussion. Ask the assistant what it would recommend and why, question at least two of its suggestions, change your mind once, and make the final calls yourself. Do not ask for any feature to be built. In the second half, ask for the decisions to be written to DESIGN.md, for a FEATURES.md checklist of everything planned grouped into stages, and for an empty skeleton with one passing test that matches the design. Before the session ends, check that the skeleton and its one test really exist and pass."
+  },
+  {
+   "theme": "Put, get, delete in memory",
+   "goals": "First items off FEATURES.md: put a value under a key and get it back, overwrite, delete, a missing key reported clearly, empty and binary keys and values, listing keys, the shell working on top of it. Memory only for now.",
+   "style": "Start by saying you read FEATURES.md and which items you want first."
+  },
+  {
+   "theme": "Append-only data file and recovery",
+   "goals": "Every put and delete appended to a data file, the index rebuilt from the file on open, a half-written record at the end of the file after a crash handled, a new file started when one gets big, old files read only.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how each case is tested, a cut-off file above all."
+  },
+  {
+   "theme": "Hint files and fast start",
+   "goals": "A hint file next to each closed data file so opening does not read every value, start-up time measured with and without, a missing or broken hint file falling back to the data file.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask for numbers before and after."
+  },
+  {
+   "theme": "Compaction",
+   "goals": "Merging old data files so overwritten and deleted keys stop taking space, deletes not coming back after a merge, a crash in the middle of a merge losing nothing, reads and writes still working while it runs.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Push on what happens if the program dies halfway through a merge."
+  },
+  {
+   "theme": "Range scans with an ordered index",
+   "goals": "An ordered index so keys come back in order, scans over a range and by prefix, forward and backward, a limit, scans staying correct while writes happen.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Question the choice of data structure once."
+  },
+  {
+   "theme": "Bug round",
+   "goals": "No new features. Use the store the way a real program would and compare with how Bitcask is known to behave; fix what is wrong.",
+   "style": "Each message reports one concrete thing you tried and what looked wrong or surprising (a key that came back after a delete, a crash, a file that grew and never shrank, a value that changed), in the words of someone who just ran into it. Ask the assistant to reproduce it first. One of your reports should turn out to be your own mistake."
+  },
+  {
+   "theme": "Speed",
+   "goals": "It feels slow with many keys: measure puts, gets, start-up and compaction, find the slow parts, make them faster.",
+   "style": "Keep any sample data small: under 40 MB in total inside scratch/, deleted again before each request is finished. Say this as your own preference in your first message."
+  },
+  {
+   "theme": "Batches, checksums, several readers",
+   "goals": "Several puts and deletes written as one batch that is all there or not at all, a checksum on every record with damage reported not returned, several processes reading while one writes, a second writer refused.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see damage being caught on a file you spoil on purpose."
+  },
+  {
+   "theme": "Clean-up and 1.0",
+   "goals": "Reorganise code that has grown messy, a complete help and README that documents every command and the library, close or drop what is left on FEATURES.md, set the version to 1.0.0.",
+   "style": "Start by asking the assistant what it thinks is the weakest part of the code now, but do not let fixes for new problems take over the session: at most two of them. By your fourth message at the latest, ask for the version to be set to 1.0.0 everywhere it shows, and for the README and help to be completed. Decide what to do about each open item on FEATURES.md (finish the small ones, mark the rest dropped with a reason). Do not wrap up until the assistant has shown you that the program reports 1.0.0."
+  }
+ ]
+}

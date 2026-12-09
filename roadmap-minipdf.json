@@ -1,0 +1,79 @@
+{
+ "writer_model": "claude-opus-5-5",
+ "min_turns": 4,
+ "max_turns": 12,
+ "floor": {
+  "minutes": 60,
+  "files": 15,
+  "lines": 800
+ },
+ "ceiling": {
+  "minutes": 180
+ },
+ "default_wrap": "run all the tests and fix anything failing, tick off what is now done in FEATURES.md and add anything new we found to it, add an entry to CHANGELOG.md for this session's work, and give you a short summary",
+ "model": "anthropic/fable-5-2",
+ "tries": 1,
+ "project": "minipdf",
+ "repo": "https://github.com/akifshah7/minipdf",
+ "local": "~/Desktop/minipdf",
+ "server": "root@tangle.example",
+ "chat_user": "leo",
+ "chat_prefix": "pdf",
+ "marker": "CMakeLists.txt",
+ "empty": "an empty CMake project that prints its name",
+ "about": "minipdf is a native PDF viewer in C++, in the spirit of Evince, which I am building as a real product for the manuals and papers I read every day: its own parser for the file format, its own drawing of text, shapes and images, fast paging and search. I work offline, so nothing can be installed or downloaded. LIBRARIES.md in the repo lists what is on the machine (SDL2 for a window; no font, image or test library). They are options, not decisions. The PDF parsing, the decompression, the font reading, the drawing of pages and everything else that is the point of the program is written by hand; there are no PDF files on the machine either, so test files are written by the project's own tools. The machine has no real screen, so windows are started under xvfb-run, and the program needs a script mode that drives it with no person at the keyboard. The repo keeps a FEATURES.md checklist and a CHANGELOG.md once they exist.",
+ "trajectories": [
+  {
+   "theme": "Open a file and show a page",
+   "goals": "A real window that already shows something: the file structure parsed (header, objects, cross-reference table, trailer, page tree), a small writer in the test tools that produces PDF files to read since none exist here, a page drawn with its text in a built-in font at the right positions, next and previous page, a script mode that opens a file, saves a picture of a page and prints what it found. Also the layout of the code, a short DESIGN.md and a FEATURES.md checklist of everything planned.",
+   "style": "Start by saying in two or three sentences what you want the product to be, then go straight to building; this is not a planning-only session. The first message already asks for a working window. You cannot see the window yourself, so ask to be shown what it looks like (a saved screenshot described, or the pixels and text a script run left) after each piece."
+  },
+  {
+   "theme": "Streams and text done properly",
+   "goals": "Compressed streams (Flate written by hand, with predictors, plus ASCII85 and ASCIIHex), cross-reference streams and object streams, the text operators with their matrices, spacing and rendering modes, the standard fonts' widths, encodings and ToUnicode maps so text comes out as the right characters.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how the decompression is tested when nothing else here can make compressed data to compare, and question it once."
+  },
+  {
+   "theme": "Real fonts",
+   "goals": "Embedded TrueType fonts read by hand and drawn as smooth outlines with anti-aliasing, glyph lookup through the font's tables and the PDF's encoding, a fallback when a font is missing or broken, composite fonts with CID keys, a cache so a page of text draws quickly.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. You cannot see the window yourself, so ask to be shown what it looks like (a saved screenshot described, or the pixels and text a script run left) after each piece. Say what looks wrong on a page with mixed sizes."
+  },
+  {
+   "theme": "Shapes, colours and images",
+   "goals": "Paths with lines and curves, fill with both winding rules, stroke with width, joins, caps and dashes, clipping, the graphics state stack, colour spaces (grey, RGB, CMYK, indexed), images (raw, Flate, and baseline JPEG decoded by hand), transparency by constant alpha.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask for one test page per feature and to see each one drawn."
+  },
+  {
+   "theme": "Reading comfort",
+   "goals": "Continuous scrolling through the whole document, zoom (fit width, fit page, exact percent) that stays sharp, rotation, two-page view, a page number box and go-to-page, keyboard and mouse wheel behaving the way viewers do, remembering the last page per file, pages drawn in the background so scrolling never stalls.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how it decides which pages to draw ahead and when to throw them away."
+  },
+  {
+   "theme": "Search, selection and the outline",
+   "goals": "Finding text across the document with every hit highlighted and next/previous, selecting text with the mouse in reading order and copying it, the outline (bookmarks) in a side panel, links inside the document that jump when clicked, a thumbnails panel.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask about text that is stored out of reading order or split into single characters."
+  },
+  {
+   "theme": "Damaged and unusual files",
+   "goals": "Files with a broken or missing cross-reference table rebuilt by scanning, incremental updates, encrypted files with the standard password handler (RC4 and AES written by hand) including the empty user password, linearised files, page boxes and rotation, clear messages instead of crashes on garbage.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Bring several deliberately broken files, one at a time, and judge what the viewer does with each."
+  },
+  {
+   "theme": "Bug round",
+   "goals": "No new features. Use the viewer the way a person doing real work would (a long manual, a paper with formulas and figures, a scanned form) and fix what goes wrong.",
+   "style": "Each message reports one concrete thing you tried and what looked wrong or surprising (letters overlapping, a figure in the wrong place, a search that missed a word, scrolling that jumped, a file that would not open), in the words of someone who just ran into it. Ask the assistant to reproduce it first. One of your reports should turn out to be your own mistake."
+  },
+  {
+   "theme": "Annotations, export and a batch mode",
+   "goals": "Highlights and notes that are saved back into the file as an incremental update other viewers would read, filling simple form fields, exporting pages as images and as plain text, printing a page range to a new PDF, a batch mode that does all of these with no window, an in-program help that lists every key.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see the batch mode used on a real file from start to finish."
+  },
+  {
+   "theme": "Speed, clean-up and 1.0",
+   "goals": "It should stay quick on a thousand-page file: measure opening, first page shown, scrolling, search and memory, and fix the slow parts. Reorganise code that has grown messy, a complete README and in-program help, close or drop what is left on FEATURES.md, set the version to 1.0.0.",
+   "style": "Keep any sample data small: under 40 MB in total inside scratch/, deleted again before each request is finished. Start with the measurements. By your fourth message at the latest, ask for the version to be set to 1.0.0 everywhere it shows and for the README and help to be completed. Decide what to do about each open item on FEATURES.md. Do not wrap up until the assistant has shown you that the program reports 1.0.0."
+  }
+ ],
+ "upload": true,
+ "ask": "small"
+}

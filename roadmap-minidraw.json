@@ -1,0 +1,79 @@
+{
+ "writer_model": "claude-opus-5-5",
+ "min_turns": 4,
+ "max_turns": 12,
+ "floor": {
+  "minutes": 60,
+  "files": 15,
+  "lines": 800
+ },
+ "ceiling": {
+  "minutes": 180
+ },
+ "default_wrap": "run all the tests and fix anything failing, tick off what is now done in FEATURES.md and add anything new we found to it, add an entry to CHANGELOG.md for this session's work, and give you a short summary",
+ "project": "minidraw",
+ "repo": "https://github.com/akifshah7/minidraw",
+ "local": "~/Desktop/minidraw",
+ "server": "root@delta.example",
+ "chat_user": "eve",
+ "chat_prefix": "draw",
+ "marker": "go.mod",
+ "empty": "an empty Go module that prints its name",
+ "model": "anthropic/fable-5-2",
+ "tries": 1,
+ "about": "minidraw is a diagram editor that runs in the terminal, which I am building as a real product I want to use for the architecture and flow diagrams I draw at work, in place of a heavy drawing program: a full-screen canvas, boxes, lines, arrows and text, connectors that stay attached, files, export to plain text and SVG, a small text language that describes a diagram. I use Go 1.27 on my machine and I work offline, so nothing can be installed or downloaded and only the standard library is there. LIBRARIES.md in the repo lists what is on the machine. Everything (the canvas, the shapes, the routing of lines, the file formats, the drawing of the screen) is written by hand. There is no other diagram program on the machine to compare with, and nothing that can show an SVG, so exports are checked as text. The repo keeps a FEATURES.md checklist and a CHANGELOG.md once they exist.",
+ "trajectories": [
+  {
+   "theme": "The canvas on screen",
+   "goals": "A real full-screen diagram editor you can already draw in: a canvas bigger than the window that scrolls, a cursor moved with the arrow keys (and faster with a modifier), drawing a box by marking two corners, typing a label into a box, drawing straight horizontal and vertical lines with proper corner and junction characters where they meet, free text placed anywhere, a status line showing position and mode, resizing the terminal handled, quitting cleanly. Shapes are kept as objects (not as characters painted on a grid) so they can be changed later. Also the layout of the code, a short DESIGN.md, a FEATURES.md checklist of everything planned, and a way to test the screen without a person at the keyboard.",
+   "style": "Start by saying in two or three sentences what you want the product to be, then go straight to building; this is not a planning-only session. The first message already asks for a working canvas with boxes on screen. Ask to see the screen as text after each piece."
+  },
+  {
+   "theme": "Selecting and changing shapes",
+   "goals": "Picking a shape under the cursor, selecting several (one by one and with a marked area), moving and resizing what is selected with the keys, deleting, duplicating, copy/cut/paste, changing a label after the fact with text wrapped and centred inside its box, what is in front of what (bring to front, send to back), box styles (single, double, rounded, heavy, dashed), ellipses and diamonds as further shapes.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how it decides which shape is picked when several overlap and question it once. Ask for a screen that shows each thing working."
+  },
+  {
+   "theme": "Arrows and connectors",
+   "goals": "Lines with arrow heads at either end, connectors that attach to a side of a shape and stay attached when the shape is moved or resized, routing with right-angle bends that goes around other shapes instead of through them, labels on connectors, line crossings drawn clearly, a connector re-attached to another shape, what happens to connectors when their shape is deleted.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see one diagram before and after moving a box in the middle of it. Ask how the route is found and what happens when there is no free path."
+  },
+  {
+   "theme": "Files and export",
+   "goals": "Saving and opening a diagram in its own file format that keeps every shape, style and attachment and is readable in a text editor, a warning before losing unsaved changes, autosave and recovery after a crash, opening a file from the command line, export to plain text (Unicode and a pure-ASCII variant) and to SVG written by hand, exporting only the selection, a no-screen mode that converts a file from the command line.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see a diagram with awkward content (labels with quotes, line breaks, wide and combining characters) go out and come back unchanged. Ask how the SVG is checked when nothing here can display it."
+  },
+  {
+   "theme": "Undo, groups and tidy layout",
+   "goals": "Undo and redo for every action so far, grouping and ungrouping with groups inside groups, locking shapes, aligning selected shapes (left, right, top, bottom, centres), distributing them evenly, making sizes equal, snapping to a grid that can be turned off, a ruler and guides.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Push on undo: every action so far must be undoable, including the ones from earlier sessions, and connectors must come back attached."
+  },
+  {
+   "theme": "Mouse, colours and layers",
+   "goals": "Mouse support in the terminal (click to select, drag to move and resize, drag to draw, wheel to scroll) alongside the keys, colours for lines, fills and text with a sensible fallback on terminals with few colours, named layers that can be hidden, locked and reordered, a side panel listing shapes and layers that can be toggled, zooming out to an overview of a large diagram.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how the mouse is tested without a person, and to see the raw input a drag produces. Say what looks wrong on a coloured sample diagram."
+  },
+  {
+   "theme": "A text language for diagrams",
+   "goals": "A small description language (boxes with names and labels, arrows between names, groups, styles) that is read into a diagram and laid out automatically in layers with few crossings, layout direction top-down or left-right, clear error messages with line numbers, writing an existing diagram back out as that language, re-running layout on part of a hand-made diagram.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Bring one real example of about fifteen boxes (a service architecture) and judge the layout it produces. Question one design choice of the language, since files written in it must keep working."
+  },
+  {
+   "theme": "Bug round",
+   "goals": "No new features. Use the program the way a person doing real work would (an architecture diagram, a flowchart with decisions, a network map) and fix what goes wrong.",
+   "style": "Each message reports one concrete thing you tried and what looked wrong or surprising (a connector that went through a box, a label cut off, the screen left in a mess, a file that would not reopen, an undo that lost an arrow), in the words of someone who just ran into it. Ask the assistant to reproduce it first. One of your reports should turn out to be your own mistake."
+  },
+  {
+   "theme": "Templates, a command mode and scripts",
+   "goals": "Ready-made shape sets (flowchart, database, cloud, actor, note) and saving your own shapes as reusable stencils, tables as a shape, a command line inside the program (things like :w, :export, :align, :layer, :goto, :find), search across labels, a batch mode that runs a list of commands on a file with no screen, a help screen that lists every key and command, key bindings set in a config file.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see the batch mode used on a real file from start to finish."
+  },
+  {
+   "theme": "Speed, clean-up and 1.0",
+   "goals": "It should stay quick with thousands of shapes and connectors: measure opening, redrawing, moving a well-connected shape, routing, layout and saving, and fix the slow parts. Reorganise code that has grown messy, a complete README and in-program help, close or drop what is left on FEATURES.md, set the version to 1.0.0.",
+   "style": "Keep any sample data small: under 40 MB in total inside scratch/, deleted again before each request is finished. Start with the measurements. By your fourth message at the latest, ask for the version to be set to 1.0.0 everywhere it shows and for the README and help to be completed. Decide what to do about each open item on FEATURES.md. Do not wrap up until the assistant has shown you that the program reports 1.0.0."
+  }
+ ],
+ "upload": true,
+ "ask": "small"
+}

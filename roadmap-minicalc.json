@@ -1,0 +1,77 @@
+{
+ "project": "minicalc",
+ "repo": "https://github.com/akifshah7/minicalc",
+ "local": "~/Desktop/minicalc",
+ "server": "root@inkbox",
+ "chat_user": "mira",
+ "chat_prefix": "calc",
+ "marker": "go.mod",
+ "empty": "an empty Go module that prints its name",
+ "about": "minicalc is a spreadsheet that runs in the terminal, which I am building as a real product I want to use every day in place of opening a heavy office program: a full-screen grid, a formula language, files, formats, several sheets, charts. I use Go 1.27 on my machine and I work offline, so nothing can be installed or downloaded and only the standard library is there. LIBRARIES.md in the repo lists what is on the machine. Everything (the grid, the formulas, the file formats, the drawing of the screen) is written by hand. There is no other spreadsheet on the machine to compare with, only what we know of how spreadsheets behave. The repo keeps a FEATURES.md checklist and a CHANGELOG.md once they exist.",
+ "writer_model": "claude-opus-5-5",
+ "min_turns": 4,
+ "max_turns": 9,
+ "floor": {
+  "minutes": 60,
+  "files": 15,
+  "lines": 800
+ },
+ "ceiling": {
+  "minutes": 180
+ },
+ "default_wrap": "run all the tests and fix anything failing, tick off what is now done in FEATURES.md and add anything new we found to it, add an entry to CHANGELOG.md for this session's work, and give you a short summary",
+ "trajectories": [
+  {
+   "theme": "The grid on screen",
+   "goals": "A real full-screen spreadsheet you can move around in: a grid with column letters and row numbers, a cursor moved with the arrow keys and Home/End/PgUp/PgDn, typing into a cell and editing what is there, numbers and text told apart and lined up properly, scrolling when the sheet is bigger than the window, a status line showing the cell and its contents, resizing the terminal handled, quitting cleanly. Also the layout of the code, a short DESIGN.md, a FEATURES.md checklist of everything planned, and a way to test the screen without a person at the keyboard.",
+   "style": "Start by saying in two or three sentences what you want the product to be, then go straight to building; this is not a planning-only session. The first message already asks for a working grid on screen. Ask to see the screen as text after each piece."
+  },
+  {
+   "theme": "Formulas",
+   "goals": "Cells that start with = are formulas: numbers, + - * / ^ and brackets, references like B2 and ranges like A1:C9, absolute references with $, the everyday functions (SUM, AVERAGE, MIN, MAX, COUNT, IF, ROUND, ABS, AND, OR, NOT), cells recalculated when something they depend on changes and only those, circular references caught and shown, errors like #DIV/0! and #REF! shown in the cell and passed on properly.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how the recalculation order is decided and question it once. Ask for a sheet that shows each thing working."
+  },
+  {
+   "theme": "Files",
+   "goals": "Saving and opening the sheet in its own file format that keeps formulas and formats, CSV import and export with quoting done right, a warning before losing unsaved changes, autosave and recovery after a crash, opening a file from the command line, big files opening without a long wait.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see a file with awkward content (commas, quotes, line breaks in cells) go out and come back unchanged."
+  },
+  {
+   "theme": "Editing like a real spreadsheet",
+   "goals": "Selecting a block of cells with shift and the arrows, copy, cut and paste with references shifting correctly, fill down and fill right, inserting and deleting rows and columns with every formula adjusted, undo and redo for everything, find and replace.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Push on undo: every action so far must be undoable, including the ones from earlier sessions."
+  },
+  {
+   "theme": "Formats and layout",
+   "goals": "Number formats (decimals, thousands separators, percent, currency, dates), left/right/centre alignment, bold and colours, column widths set by hand or to fit, frozen header rows and columns, text too long for its cell handled the way spreadsheets do it.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask for a sheet that looks like a real small budget and say what looks wrong on it."
+  },
+  {
+   "theme": "More of the formula language",
+   "goals": "Text functions (LEFT, RIGHT, MID, LEN, UPPER, LOWER, TRIM, CONCAT, FIND), lookups (VLOOKUP, HLOOKUP, INDEX, MATCH), date functions, SUMIF/COUNTIF/AVERAGEIF, comparison and text joining operators, named ranges, a function list with help inside the program.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask how each new function is tested, and for the corner cases of the lookups above all."
+  },
+  {
+   "theme": "Several sheets, sorting and filtering",
+   "goals": "A workbook with several sheets and tabs to move between them, formulas that point at another sheet, renaming, adding and deleting sheets with formulas kept right, sorting a range by one or several columns without breaking formulas, filtering rows by a condition and showing only those.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Question one design choice about how sheets are stored in the file, since old files must still open."
+  },
+  {
+   "theme": "Bug round",
+   "goals": "No new features. Use the program the way a person doing real work would (a budget, a grade book, an inventory) and fix what goes wrong.",
+   "style": "Each message reports one concrete thing you tried and what looked wrong or surprising (a total that did not update, a paste that broke a formula, the screen left in a mess, a file that would not reopen), in the words of someone who just ran into it. Ask the assistant to reproduce it first. One of your reports should turn out to be your own mistake."
+  },
+  {
+   "theme": "Charts, a command mode and scripts",
+   "goals": "Bar and line charts of a range drawn in the terminal, a command line inside the program (things like :w, :sort, :goto, :format), a batch mode that runs a list of commands on a file with no screen and prints or saves the result, a help screen that lists every key and command.",
+   "style": "Ask the assistant to read DESIGN.md, FEATURES.md and CHANGELOG.md to catch up before the first request. Ask to see the batch mode used on a real file from start to finish."
+  },
+  {
+   "theme": "Speed, clean-up and 1.0",
+   "goals": "It should stay quick with tens of thousands of filled cells: measure opening, recalculation, scrolling and saving and fix the slow parts. Reorganise code that has grown messy, a complete README and in-program help, close or drop what is left on FEATURES.md, set the version to 1.0.0.",
+   "style": "Keep any sample data small: under 40 MB in total inside scratch/, deleted again before each request is finished. Start with the measurements. By your fourth message at the latest, ask for the version to be set to 1.0.0 everywhere it shows and for the README and help to be completed. Decide what to do about each open item on FEATURES.md. Do not wrap up until the assistant has shown you that the program reports 1.0.0."
+  }
+ ],
+ "model": "anthropic/opus-5-5",
+ "tries": 1
+}

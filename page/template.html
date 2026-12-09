@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build session viewer</title>
+<meta name="claude:search" content="A viewer for recorded coding sessions in which an AI model builds small programs from an empty project in ten milestones. Pick a project, then a milestone and a prompt, to read what the agent did, which files changed, and what each session cost. It looks like a plain report with tables, a terminal-style step list and a diff viewer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: one 1180px column. Two run cards pick the model, a milestone table sums it up, then tabbed detail; anything the agent did sits in a dark terminal panel. */
+  --bg: #eef0f2;
+  --card: #ffffff;
+  --ink: #12161b;
+  --ink2: #4a535e;
+  --ink3: #7c8692;
+  --line: #dde1e6;
+  --line2: #c9cfd6;
+  --hi: #f5f7f9;
+  --accent: #1f5fbf;
+  --good: #1d6b3a; --good-bg: #dff0e4;
+  --warn: #7a5200; --warn-bg: #f6ebc9;
+  --bad: #b3261e; --bad-bg: #f6e2df;
+  --term: #0f1419; --term2: #151b22; --term-line: #232c36; --term-ink: #e3e8ee; --term-dim: #8593a1;
+  --t-green: #8fd694; --t-amber: #e6b866; --t-blue: #7fb4e6; --t-red: #ff8a80;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+p, h1, h2, h3, ol, ul, blockquote, figure, pre { margin: 0; padding: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); }
+
+.page { max-width: 1180px; margin: 0 auto; padding: 44px 24px 96px; }
+.label { letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); font-size: 12px; margin-bottom: 12px; }
+h1 { font-size: clamp(28px, 4.2vw, 42px); line-height: 1.1; font-weight: 500; letter-spacing: -.02em; text-wrap: balance; }
+.lede { color: var(--ink2); font-size: 17px; margin-top: 12px; max-width: 70ch; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.chip { color: var(--ink2); background: #12161b0d; border-radius: 6px; padding: 5px 10px; font-size: 13px; text-decoration: none; }
+a.chip:hover { background: #12161b1a; }
+
+.runs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 28px; }
+.run { display: block; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+.run:hover { border-color: var(--line2); }
+.run[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.run-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.run-name { font-size: 17px; font-weight: 500; }
+.run-on { margin-left: auto; font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink3); }
+.run[aria-pressed="true"] .run-on { color: var(--accent); }
+.run-stats { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 10px 16px; margin-top: 14px; }
+.run-stats div { min-width: 0; }
+.run-stats b { display: block; font-weight: 500; font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.run-stats span { color: var(--ink3); font-size: 12px; }
+.bar { display: flex; gap: 3px; margin-top: 14px; }
+.bar i { flex: 1; height: 5px; border-radius: 2px; background: var(--line); }
+.bar i.done { background: var(--good); }
+.bar i.now { background: #c79a1e; }
+
+.scroll { overflow-x: auto; }
+.table { border-collapse: separate; border-spacing: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; width: 100%; font-size: 14px; overflow: hidden; }
+.table th { text-align: left; letter-spacing: .06em; text-transform: uppercase; color: var(--ink3); border-bottom: 1px solid var(--line); padding: 12px 16px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.table td { border-bottom: 1px solid var(--line); vertical-align: top; padding: 12px 16px; }
+.table tbody tr:last-child td { border-bottom: 0; }
+.table tfoot td { border-top: 1px solid var(--line2); border-bottom: 0; background: var(--hi); font-weight: 500; }
+.num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.glance { min-width: 780px; margin-top: 16px; }
+.glance-name { white-space: normal; min-width: 190px; max-width: 280px; font-weight: 500; }
+.glance td:nth-child(2) { white-space: nowrap; }
+.todo td { color: var(--ink3); }
+.todo .glance-name { font-weight: 400; }
+.idx { font: 500 12px/1 var(--mono); color: var(--ink3); margin-right: 10px; }
+.pips { display: inline-flex; gap: 3px; margin-right: 8px; vertical-align: 1px; }
+.pips i { width: 8px; height: 8px; border-radius: 2px; background: var(--good); }
+.pips i.fail { background: var(--bad); }
+.foot { color: var(--ink3); font-size: 13px; margin-top: 10px; max-width: 92ch; }
+.foot code { font-size: 12px; color: var(--ink2); }
+
+.tabs { box-shadow: inset 0 -1px 0 var(--line2); gap: 4px; margin: 32px 0 24px; display: flex; overflow-x: auto; scrollbar-width: none; }
+.tab { padding: 10px 14px; font-size: 15px; font-weight: 500; color: var(--ink3); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tab:hover { color: var(--ink2); }
+.tab-on { color: var(--ink); border-bottom-color: var(--ink); }
+
+.term { color: var(--term-ink); background: var(--term); border: 1px solid var(--term); border-radius: 14px; overflow: hidden; min-width: 0; }
+.term-head { display: flex; align-items: baseline; gap: 12px; padding: 11px 16px; background: var(--term2); border-bottom: 1px solid var(--term-line); }
+.dots { display: inline-flex; gap: 6px; align-self: center; margin-right: 4px; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; background: #2c3742; }
+.term-name { color: #f2f5f8; font-size: 14px; font-weight: 500; }
+.term-stats { color: var(--term-dim); margin-left: auto; font: 400 12.5px/1.4 var(--mono); text-align: right; }
+.screen { padding: 14px 16px 16px; font: 400 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+.screen .cmdline { color: var(--t-green); }
+.screen .gap { height: 10px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--ink3); font-size: 13px; margin-top: 24px; }
+.legend b { font-weight: 500; color: var(--ink2); }
+.checks { margin-top: 12px; min-width: 640px; }
+.tier td { background: var(--hi); padding: 10px 16px; }
+.tier-name { font-weight: 500; }
+.tier-n { font: 500 13px/1 var(--mono); color: var(--ink3); margin-right: 10px; }
+.tier-desc { color: var(--ink3); margin-left: 10px; font-size: 13px; }
+.check-title { font-weight: 500; }
+.note { color: var(--ink2); margin-top: 4px; font-size: 13px; line-height: 1.45; display: block; max-width: 78ch; }
+.cmd { display: inline-block; margin-top: 6px; font: 400 12px/1.5 var(--mono); color: var(--ink2); background: var(--hi); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pill { display: inline-block; font: 500 12px/1.2 var(--mono); border-radius: 999px; padding: 4px 9px; white-space: nowrap; }
+.sev { color: var(--ink2); border: 1px solid var(--line2); }
+.sev-critical { color: var(--ink); border-color: var(--ink); }
+.res-pass { color: var(--good); background: var(--good-bg); }
+.res-fail { color: var(--bad); background: var(--bad-bg); }
+.col-sev, .col-res { width: 120px; }
+
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.projects { margin-bottom: 22px; }
+.costs { margin-top: 12px; min-width: 820px; }
+.cost-prompt { color: var(--ink2); font-size: 13px; }
+.seg button { display: inline-flex; align-items: baseline; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px 6px 11px; font-size: 14px; color: var(--ink2); }
+.seg button:hover { border-color: var(--line2); color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #f2f5f8; }
+.seg .idx { margin-right: 0; }
+.seg button[aria-pressed="true"] .idx { color: #f2f5f8b8; }
+.pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.pills-label { color: var(--ink3); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin-right: 6px; }
+.pills button { min-width: 34px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font: 500 13px/1 var(--mono); color: var(--ink2); text-align: center; }
+.pills button:hover { border-color: var(--line2); color: var(--ink); }
+.pills button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #f2f5f8; }
+.prompt { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--ink); border-radius: 10px; font-size: 16px; line-height: 1.45; margin-top: 16px; padding: 14px 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink3); font: 400 12.5px/1.5 var(--mono); margin-top: 10px; }
+.plus { color: var(--good); }
+.minus { color: var(--bad); }
+
+.ex { color: var(--term-ink); background: var(--term); border: 1px solid var(--term-line); border-radius: 14px; display: grid; grid-template-columns: 300px minmax(0, 1fr); height: min(720px, 100vh - 140px); min-height: 380px; margin-top: 16px; font-size: 13px; overflow: hidden; }
+.ex .plus { color: var(--t-green); }
+.ex .minus { color: var(--t-red); }
+.ex-side { background: var(--term2); border-right: 1px solid var(--term-line); overflow-y: auto; padding-bottom: 12px; }
+.ex-head { position: sticky; top: 0; background: var(--term2); border-bottom: 1px solid var(--term-line); padding: 10px 12px 9px; font: 500 11px/1.3 var(--mono); letter-spacing: .07em; text-transform: uppercase; color: var(--term-dim); display: flex; flex-direction: column; gap: 3px; }
+.ex-head b { color: #f2f5f8; font-weight: 500; }
+.ex-head span { letter-spacing: 0; text-transform: none; }
+.ex-row { width: 100%; min-height: 28px; font: 400 13px/1.3 var(--mono); display: flex; align-items: center; gap: 8px; padding: 3px 10px 3px 12px; color: #cfd6de; }
+.ex-row:hover { background: #1c242d; }
+.ex-row[aria-current="true"] { background: #25303b; color: #fff; }
+.ex-st { width: 10px; flex: none; font-weight: 500; }
+.ex-added .ex-st, .ex-badge.ex-added { color: var(--t-green); }
+.ex-modified .ex-st, .ex-badge.ex-modified { color: var(--t-amber); }
+.ex-deleted .ex-st, .ex-badge.ex-deleted { color: var(--t-red); }
+.ex-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.ex-name bdi { direction: ltr; unicode-bidi: isolate; }
+.ex-num { flex: none; font-size: 12px; display: inline-flex; gap: 6px; }
+.ex-empty { color: var(--term-dim); padding: 12px 14px; font-size: 12.5px; }
+.ex-pane { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ex-pane-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--term-line); background: var(--term2); font: 400 13px/1.3 var(--mono); }
+.ex-pane-head code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+.ex-badge { font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; flex: none; }
+.code { flex: 1; overflow: auto; scrollbar-color: #3a4652 transparent; }
+.code table { border-collapse: collapse; min-width: 100%; font: 400 12.5px/1.55 var(--mono); }
+.code td { vertical-align: top; white-space: pre; padding: 0; }
+.c-n { color: #5d6a77; text-align: right; padding: 0 10px 0 12px !important; user-select: none; min-width: 5ch; }
+.c-sign { color: #5d6a77; padding: 0 8px 0 0 !important; user-select: none; }
+.c-text { width: 100%; padding-right: 16px !important; color: #c8d0d9; }
+.c-add { background: #8fd6941a; }
+.c-add .c-sign, .c-add .c-text { color: #bfe8c2; }
+.c-del { background: #ff8a801a; }
+.c-del .c-sign, .c-del .c-text { color: #ffb3ab; }
+.c-hunk td { color: var(--t-blue); background: #131a21; border-block: 1px solid #1c242d; padding: 6px 12px !important; }
+.code-cut { color: var(--term-dim); padding: 12px 14px; font-size: 12.5px; }
+
+.steps-wrap { margin-top: 16px; }
+.steps { list-style: none; max-height: 76vh; overflow: auto; padding: 10px 0 14px; font-family: var(--mono); scrollbar-color: #3a4652 transparent; }
+.say { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; margin: 6px 0; padding: 4px 16px; font: 400 13px/1.55 var(--mono); color: #f2f5f8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.say-dot { color: var(--t-green); font-size: 9px; line-height: 2.3; }
+.say code { color: #ecd9a0; }
+.say strong { font-weight: 500; color: #fff; }
+.say .fence { display: block; margin: 4px 0; padding: 8px 10px; background: var(--term2); border: 1px solid var(--term-line); border-radius: 8px; color: #cfd6de; white-space: pre-wrap; }
+.tool button { display: grid; grid-template-columns: 44px minmax(0, 1fr) 14px; align-items: baseline; gap: 10px; width: 100%; padding: 4px 16px; }
+.tool button:hover { background: #18202a; }
+.tool-name { font: 500 12.5px/1.5 var(--mono); text-align: right; color: var(--term-dim); }
+.k-sh { color: var(--t-green); }
+.k-edit { color: var(--t-amber); }
+.k-read { color: var(--t-blue); }
+.tool-err .tool-name { color: var(--t-red); }
+.tool code { color: #aeb8c3; font-size: 12.5px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool button[aria-expanded="true"] code { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--term-ink); }
+.chev { color: #5d6a77; font-size: 10px; }
+.tool pre { margin: 2px 16px 8px 70px; padding: 10px 12px; background: var(--term2); border: 1px solid var(--term-line); border-radius: 8px; color: #aeb8c3; font: 400 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; }
+.empty { color: var(--term-dim); padding: 16px; font-size: 14px; }
+
+.dl { min-width: 900px; }
+.sha { font: 400 11.5px/1.4 var(--mono); color: var(--ink3); margin-top: 2px; display: block; }
+.pkg { font: 400 12.5px/1.4 var(--mono); display: block; white-space: nowrap; }
+.commit { display: inline-flex; align-items: center; border: 1px solid var(--line2); background: var(--card); font: 500 12px/1.2 var(--mono); white-space: nowrap; border-radius: 999px; padding: 4px 9px; text-decoration: none; color: var(--ink); }
+.commit:hover { border-color: var(--ink); }
+
+.how { margin-top: 64px; }
+.how h2 { font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+.how ol { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.how li { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 20px; }
+.how .idx { display: block; margin-bottom: 14px; }
+.how h3 { font-size: 16px; font-weight: 500; }
+.how p { color: var(--ink2); font-size: 14px; margin-top: 6px; }
+
+@media (max-width: 900px) {
+  .how ol { grid-template-columns: 1fr; }
+  .runs { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .page { padding: 28px 16px 64px; }
+  .ex { grid-template-columns: 1fr; height: auto; }
+  .ex-side { border-right: 0; border-bottom: 1px solid var(--term-line); max-height: 260px; }
+  .ex-pane { height: 520px; }
+  .tool pre { margin-left: 16px; }
+  .run-stats { grid-template-columns: repeat(3, auto); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tab, .seg button, .pills button, .ex-row, .run { transition: color .12s, background-color .12s, border-color .12s; }
+}
+</style>
+</head>
+<body>
+<main class="page" id="top">
+  <div class="seg projects" id="projects" role="group" aria-label="Project"></div>
+  <p class="label" id="label"></p>
+  <h1 id="h1"></h1>
+  <p class="lede" id="lede"></p>
+  <div class="chips" id="chips"></div>
+
+  <div class="runs" id="runs" role="group" aria-label="Model"></div>
+
+  <div class="scroll"><table class="table glance" id="glance"></table></div>
+  <p class="foot" id="glance-foot"></p>
+
+  <nav class="tabs" aria-label="View" id="tabs"></nav>
+  <div id="view"></div>
+
+  <section class="how" aria-labelledby="how-h">
+    <h2 id="how-h">How it was run</h2>
+    <ol id="how"></ol>
+  </section>
+</main>
+
+<script type="application/json" id="meta">/*META*/</script>
+<script>
+(function () {
+  "use strict";
+  var ALL = JSON.parse(document.getElementById("meta").textContent);
+  var META = ALL.projects[0], RUNS = META.runs, MS = META.milestones;
+  var nf = new Intl.NumberFormat("en-US");
+  var TABS = [["checks", "Checks"], ["files", "Files"], ["agent-steps", "Agent steps"], ["costs", "Cost per prompt"], ["packages", "Packages"]];
+  var state = { p: 0, r: 0, tab: "checks", s: 0, t: 0, file: null, open: {} };
+  var traces = {};
+
+  function h(tag, attrs) {
+    var e = document.createElement(tag), k;
+    if (attrs) for (k in attrs) {
+      var v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === "class") e.className = v;
+      else if (k === "text") e.textContent = v;
+      else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? "" : v);
+    }
+    for (var i = 2; i < arguments.length; i++) add(e, arguments[i]);
+    return e;
+  }
+  function add(e, kid) {
+    if (kid == null || kid === false) return;
+    if (Array.isArray(kid)) { kid.forEach(function (x) { add(e, x); }); return; }
+    e.appendChild(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  function dur(s) {
+    var hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+    if (hh) return hh + "h " + String(mm).padStart(2, "0") + "m";
+    if (mm) return mm + "m " + String(ss).padStart(2, "0") + "s";
+    return ss + "s";
+  }
+  function size(b) { return b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + " MB" : Math.round(b / 1e3) + " KB"; }
+  function plural(n, word) { return nf.format(n) + " " + word + (n === 1 ? "" : "s"); }
+  function two(n) { return String(n).padStart(2, "0"); }
+  function inline(text) {
+    var out = [], re = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g, last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      out.push(m[0][0] === "`" ? h("code", { text: m[0].slice(1, -1) }) : h("strong", { text: m[0].slice(2, -2) }));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+  function rich(text) {
+    var out = [], re = /```[\w-]*\n([\s\S]*?)\n?```\n?/g, last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(inline(text.slice(last, m.index).replace(/\n+$/, "\n")));
+      out.push(h("code", { class: "fence", text: m[1] }));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push(inline(text.slice(last)));
+    return out;
+  }
+  function run() { return RUNS[state.r]; }
+  function money(v) { return v == null ? "n/a" : "$" + v.toFixed(2); }
+  function checksOf(R, key) { var g = R.checks.filter(function (c) { return c.group === key; })[0]; return g ? g.items : []; }
+  function allChecks(R) { return R.checks.reduce(function (a, g) { return a.concat(g.items); }, []); }
+  function pips(items) {
+    return h("span", { class: "pips", "aria-hidden": "true" }, items.map(function (c) { return h("i", { class: c.res === "pass" ? "" : c.res }); }));
+  }
+  function tally(items) {
+    var pass = items.filter(function (c) { return c.res === "pass"; }).length;
+    return pass + "/" + items.length + " work";
+  }
+  function totals(R) {
+    return R.sessions.reduce(function (a, s) {
+      a.turns += s.summary.turns; a.tools += s.summary.tool_calls; a.dur += s.summary.duration_s; a.tok += s.summary.output_tokens; a.cost = s.summary.cost_usd == null ? null : (a.cost == null ? null : a.cost + s.summary.cost_usd); return a;
+    }, { turns: 0, tools: 0, dur: 0, tok: 0, cost: 0 });
+  }
+
+  // ---------- header ----------
+  function renderHead() {
+    var box = document.getElementById("projects"); box.textContent = "";
+    ALL.projects.forEach(function (P, i) {
+      add(box, h("button", { type: "button", "aria-pressed": String(i === state.p),
+        onclick: function () { state.p = i; state.r = 0; state.s = 0; state.t = 0; state.file = null; state.open = {}; META = P; RUNS = P.runs; MS = P.milestones; renderHead(); renderAll(); } },
+        P.project, h("span", { class: "idx", text: " " + P.sessions_total })));
+    });
+    document.getElementById("label").textContent = META.label;
+    document.getElementById("h1").textContent = META.h1;
+    document.getElementById("lede").textContent = META.blurb + " " + META.lede + " This page shows every recorded session, as of " + ALL.snapshot + ".";
+    var chips = document.getElementById("chips"); chips.textContent = "";
+    add(chips, META.chips.concat([META.sessions_total + " sessions recorded"]).map(function (c) { return h("span", { class: "chip", text: c }); }));
+    var how = document.getElementById("how"); how.textContent = "";
+    META.how.forEach(function (x, i) { add(how, h("li", null, h("span", { class: "idx", text: two(i + 1) }), h("h3", { text: x[0] }), h("p", { text: x[1] }))); });
+  }
+
+  function renderRuns() {
+    var box = document.getElementById("runs"); box.textContent = "";
+    RUNS.forEach(function (R, i) {
+      var t = totals(R), last = R.sessions[R.sessions.length - 1].summary, ch = allChecks(R), done = R.sessions.length;
+      add(box, h("button", { type: "button", class: "run", "aria-pressed": String(i === state.r),
+        onclick: function () { state.r = i; state.s = 0; state.t = 0; state.file = null; state.open = {}; renderAll(); } },
+        h("div", { class: "run-top" }, h("span", { class: "run-name", text: R.label }),
+          h("span", { class: "run-on", text: i === state.r ? "Shown below" : "Show this run" })),
+        h("div", { class: "run-stats" },
+          h("div", null, h("b", { text: done + " of " + MS.length }), h("span", { text: "milestones done" })),
+          h("div", null, h("b", { text: t.turns }), h("span", { text: "prompts" })),
+          h("div", null, h("b", { text: dur(t.dur) }), h("span", { text: "agent time" })),
+          h("div", null, h("b", { text: nf.format(last.final_lines) }), h("span", { text: "lines of code" })),
+          h("div", null, h("b", { text: tally(ch).replace(" work", "") }), h("span", { text: "checks pass" }))),
+        h("div", { class: "bar", "aria-hidden": "true" }, MS.map(function (m, k) { return h("i", { class: k < done ? "done" : k === done ? "now" : "" }); }))));
+    });
+  }
+
+  function renderGlance() {
+    var R = run(), t = document.getElementById("glance"); t.textContent = "";
+    add(t, h("thead", null, h("tr", null,
+      h("th", { text: "Milestone" }), h("th", { text: "Checks" }), h("th", { class: "num", text: "Prompts" }), h("th", { class: "num", text: "Time" }),
+      h("th", { class: "num", text: "Tool calls" }), h("th", { class: "num", text: "Output tokens" }), h("th", { class: "num", text: "Cost" }), h("th", { class: "num", text: "Lines of code" }),
+      h("th", { class: "num", text: "Project size" }))));
+    var byN = {}; R.sessions.forEach(function (s) { byN[s.n] = s; });
+    add(t, h("tbody", null, MS.map(function (m) {
+      var s = byN[m.n];
+      if (!s) return h("tr", { class: "todo" },
+        h("td", { class: "glance-name" }, h("span", { class: "idx", text: two(m.n) }), m.title),
+        h("td", { colspan: 8, text: R.next || "Not started" }));
+      var items = checksOf(R, s.key), sm = s.summary;
+      return h("tr", null,
+        h("td", { class: "glance-name" }, h("span", { class: "idx", text: two(m.n) }), s.title),
+        h("td", null, items.length ? [pips(items), tally(items)] : "–"),
+        h("td", { class: "num", text: sm.turns }), h("td", { class: "num", text: dur(sm.duration_s) }),
+        h("td", { class: "num", text: nf.format(sm.tool_calls) }), h("td", { class: "num", text: nf.format(sm.output_tokens) }), h("td", { class: "num", text: money(sm.cost_usd) }),
+        h("td", { class: "num", text: nf.format(sm.final_lines) }), h("td", { class: "num", text: size(sm.project_bytes) }));
+    })));
+    var tt = totals(R), last = R.sessions[R.sessions.length - 1].summary;
+    add(t, h("tfoot", null, h("tr", null,
+      h("td", { class: "glance-name", text: "Total, with build and test checks" }),
+      h("td", { text: tally(allChecks(R)) }),
+      h("td", { class: "num", text: tt.turns }), h("td", { class: "num", text: dur(tt.dur) }),
+      h("td", { class: "num", text: nf.format(tt.tools) }), h("td", { class: "num", text: nf.format(tt.tok) }), h("td", { class: "num", text: money(tt.cost) }),
+      h("td", { class: "num", text: nf.format(last.final_lines) }), h("td", { class: "num", text: size(last.project_bytes) }))));
+    var foot = document.getElementById("glance-foot"); foot.textContent = "";
+    add(foot, ["Lines of code and project size are the whole project as it stood when each chat ended" + META.loc_note + ". Time is the agent's working time on each prompt. Cost is the recorded tokens of the chat at the model's list prices (input $8, output $40, cached input $0.20 per million tokens, cache writes taken as $10); it is not known for a model without public prices. ",
+      R.note, " Code: ", h("a", { href: R.repo, text: R.repo.replace("https://", "") }), ", latest commit ", h("code", { text: R.head }), "."]);
+  }
+
+  // ---------- tabs ----------
+  function renderTabs() {
+    var nav = document.getElementById("tabs"); nav.textContent = "";
+    TABS.forEach(function (t) {
+      add(nav, h("button", { type: "button", class: "tab" + (state.tab === t[0] ? " tab-on" : ""), "aria-current": state.tab === t[0] ? "page" : null,
+        onclick: function () { if (location.hash.slice(1) !== t[0]) location.hash = t[0]; else show(t[0]); } }, t[1]));
+    });
+  }
+  function show(tab) {
+    state.tab = TABS.some(function (t) { return t[0] === tab; }) ? tab : "checks";
+    renderTabs();
+    var v = document.getElementById("view"); v.textContent = "";
+    if (state.tab === "checks") add(v, viewChecks());
+    else if (state.tab === "packages") add(v, viewPackages());
+    else if (state.tab === "costs") add(v, viewCosts());
+    else { add(v, picker()); add(v, h("div", { id: "body" })); renderBody(); }
+  }
+  function renderAll() { renderRuns(); renderGlance(); show(state.tab); }
+
+  // ---------- checks ----------
+  function screen(R) {
+    var box = h("div", { class: "screen", tabindex: "0" });
+    if (!R.preview.length) return null;
+    R.preview.forEach(function (p, i) {
+      if (i) add(box, h("div", { class: "gap" }));
+      add(box, h("div", { class: "cmdline", text: "$ " + p.cmd }));
+      if (p.out) add(box, h("div", { text: p.out }));
+    });
+    return h("figure", { class: "term" },
+      h("div", { class: "term-head" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+        h("span", { class: "term-name", text: "The tool as built by " + R.label }), h("span", { class: "term-stats", text: "commit " + R.head })),
+      box);
+  }
+  function viewChecks() {
+    var R = run();
+    var legend = h("p", { class: "legend" },
+      h("span", null, h("b", { text: "Critical" }), " the tool is no use without it"),
+      h("span", null, h("b", { text: "Major" }), " asked for in a prompt"),
+      h("span", null, h("b", { text: "Minor" }), " polish"));
+    var body = h("tbody", null);
+    R.checks.forEach(function (g) {
+      var s = R.sessions.filter(function (x) { return x.key === g.group; })[0];
+      add(body, h("tr", { class: "tier" }, h("td", { colspan: 3 },
+        s ? h("span", { class: "tier-n", text: two(s.n) }) : null,
+        h("span", { class: "tier-name", text: s ? s.title : "Whole project" }),
+        h("span", { class: "tier-desc", text: plural(g.items.length, "check") }))));
+      if (!g.items.length) return;
+      g.items.forEach(function (c) {
+        add(body, h("tr", null,
+          h("td", null, h("span", { class: "check-title", text: c.t }), h("span", { class: "note", text: c.note }), c.cmd ? h("code", { class: "cmd", text: c.cmd }) : null),
+          h("td", null, h("span", { class: "pill sev sev-" + c.sev, text: c.sev.charAt(0).toUpperCase() + c.sev.slice(1) })),
+          h("td", null, h("span", { class: "pill res-" + c.res, text: c.res === "pass" ? "Works" : "Fails" }))));
+      });
+    });
+    var table = h("table", { class: "table checks" },
+      h("thead", null, h("tr", null, h("th", { text: "Check" }), h("th", { class: "col-sev", text: "Severity" }), h("th", { class: "col-res", text: "Result" }))), body);
+    return [screen(R), legend, h("div", { class: "scroll" }, table),
+      h("p", { class: "foot", text: META.checks_foot.replace("{head}", R.head) })];
+  }
+
+  // ---------- picker ----------
+  function picker() {
+    var R = run(), s = R.sessions[state.s], t = s.turns[state.t];
+    var seg = h("div", { class: "seg", role: "group", "aria-label": "Milestone" }, R.sessions.map(function (x, i) {
+      return h("button", { type: "button", "aria-pressed": String(i === state.s), onclick: function () { state.s = i; state.t = 0; state.file = null; state.open = {}; show(state.tab); } },
+        h("span", { class: "idx", text: two(x.n) }), x.title);
+    }));
+    var pills = h("div", { class: "pills", role: "group", "aria-label": "Prompt" }, h("span", { class: "pills-label", text: "Prompt" }), s.turns.map(function (x, i) {
+      return h("button", { type: "button", "aria-pressed": String(i === state.t), "aria-label": "Prompt " + x.turn, onclick: function () { state.t = i; state.file = null; state.open = {}; show(state.tab); } }, x.turn);
+    }));
+    var meta = h("p", { class: "prompt-meta" },
+      h("span", { text: dur(t.duration_s) }), h("span", { text: plural(t.tool_calls, "tool call") }),
+      h("span", null, plural(t.files.length, "file"), t.lines_added ? h("span", { class: "plus", text: " +" + nf.format(t.lines_added) }) : null, t.lines_deleted ? h("span", { class: "minus", text: " −" + nf.format(t.lines_deleted) }) : null),
+      h("span", { text: nf.format(t.output_tokens) + " output tokens" }), t.cost_usd == null ? null : h("span", { text: money(t.cost_usd) }));
+    return [seg, pills, h("blockquote", { class: "prompt", text: t.prompt }), meta];
+  }
+  function trace(R, key) {
+    var id = R.key + "-" + key;
+    if (!traces[id]) traces[id] = fetch("trace-" + id + ".json").then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .catch(function () { delete traces[id]; return null; });
+    return traces[id];
+  }
+  function renderBody() {
+    var R = run(), s = R.sessions[state.s], t = s.turns[state.t], body = document.getElementById("body");
+    var want = [state.p, state.r, state.s, state.t, state.tab].join(":");
+    body.textContent = "";
+    add(body, state.tab === "files" ? viewFiles(t, undefined) : viewSteps(t, undefined));
+    trace(R, s.key).then(function (rows) {
+      if (want !== [state.p, state.r, state.s, state.t, state.tab].join(":") || !document.getElementById("body")) return;
+      var rec = rows ? rows.filter(function (r) { return r.turn === t.turn; })[0] : null;
+      body.textContent = "";
+      add(body, state.tab === "files" ? viewFiles(t, rec) : viewSteps(t, rec));
+    });
+  }
+
+  // ---------- files ----------
+  var BADGE = { added: ["A", "added"], modified: ["M", "modified"], deleted: ["D", "deleted"] };
+  function diffTable(text, cut) {
+    var tb = h("tbody", null), oldN = 0, newN = 0;
+    text.split("\n").forEach(function (line) {
+      var m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (m) { oldN = +m[1]; newN = +m[2]; add(tb, h("tr", { class: "c-hunk" }, h("td", { colspan: 3, text: line }))); return; }
+      var sign = line.charAt(0), rest = line.slice(1), cls = "", n = "";
+      if (sign === "+") { cls = "c-add"; n = newN++; }
+      else if (sign === "-") { cls = "c-del"; n = oldN++; }
+      else { n = newN++; oldN++; }
+      add(tb, h("tr", { class: cls }, h("td", { class: "c-n", text: n }), h("td", { class: "c-sign", text: sign === " " ? "" : sign }), h("td", { class: "c-text", text: rest })));
+    });
+    return h("div", { class: "code", tabindex: "0" }, h("table", null, tb), cut ? h("p", { class: "code-cut", text: "The diff is cut here at 500 lines; the whole file is in the repository." }) : null);
+  }
+  function viewFiles(t, rec) {
+    var files = t.files, pick = files.filter(function (f) { return f.path === state.file; })[0] || files[0];
+    var list = h("div", null);
+    files.forEach(function (f) {
+      add(list, h("button", { type: "button", class: "ex-row ex-" + f.status, "aria-current": String(f === pick), title: f.path,
+        onclick: function () { state.file = f.path; renderBody(); } },
+        h("span", { class: "ex-st", text: (BADGE[f.status] || ["?"])[0] }),
+        h("span", { class: "ex-name" }, h("bdi", { text: f.path })),
+        h("span", { class: "ex-num" }, f.add ? h("span", { class: "plus", text: "+" + nf.format(f.add) }) : null, f.del ? h("span", { class: "minus", text: "−" + nf.format(f.del) }) : null)));
+    });
+    var side = h("aside", { class: "ex-side", "aria-label": "Changed files" },
+      h("div", { class: "ex-head" }, h("b", { text: "Changed by this prompt" }), h("span", { text: plural(files.length, "file") })),
+      files.length ? list : h("p", { class: "ex-empty", text: "This prompt changed no files. It was a question, or the agent only looked." }));
+    var pane;
+    if (!pick) pane = h("div", { class: "ex-pane" }, h("p", { class: "ex-empty", text: "Nothing to show for this prompt. See the Agent steps tab for the reply." }));
+    else {
+      var d = rec && rec.diffs ? rec.diffs[pick.path] : null;
+      pane = h("div", { class: "ex-pane" },
+        h("div", { class: "ex-pane-head" }, h("code", { text: pick.path }), h("span", { class: "ex-badge ex-" + pick.status, text: (BADGE[pick.status] || ["", pick.status])[1] }),
+          h("span", { class: "ex-num" }, pick.add ? h("span", { class: "plus", text: "+" + nf.format(pick.add) }) : null, pick.del ? h("span", { class: "minus", text: "−" + nf.format(pick.del) }) : null)),
+        rec === undefined ? h("p", { class: "ex-empty", text: "Loading the changes…" })
+          : !d ? h("p", { class: "ex-empty", text: "The changes for this file could not be loaded." })
+          : d.binary ? h("p", { class: "ex-empty", text: "This file is not text." })
+          : d.diff ? diffTable(d.diff, d.cut) : h("p", { class: "ex-empty", text: "Only the file's mode or line endings changed." }));
+    }
+    return h("div", { class: "ex" }, side, pane);
+  }
+
+  // ---------- agent steps ----------
+  function viewSteps(t, rec) {
+    var list = h("ol", { class: "steps", tabindex: "0" });
+    if (rec === undefined) add(list, h("li", { class: "empty", text: "Loading the steps…" }));
+    else if (!rec) add(list, h("li", { class: "empty", text: "The steps for this prompt could not be loaded." }));
+    else rec.steps.forEach(function (s, i) {
+      if (s.k === "say") { add(list, h("li", { class: "say" }, h("span", { class: "say-dot", "aria-hidden": "true", text: "●" }), h("div", null, rich(s.text)))); return; }
+      var open = !!state.open[i], first = s.cmd.split("\n")[0];
+      var btn = h("button", { type: "button", "aria-expanded": String(open),
+        onclick: function () { state.open[i] = !state.open[i]; renderBody(); } },
+        h("span", { class: "tool-name k-" + s.kind, text: s.name === "Bash" ? "run" : s.name.toLowerCase() }),
+        h("code", { text: open ? s.cmd : first }),
+        h("span", { class: "chev", "aria-hidden": "true", text: open ? "▾" : "▸" }));
+      add(list, h("li", { class: "tool" + (s.err ? " tool-err" : "") }, btn, open && s.out ? h("pre", { tabindex: "0", text: s.out }) : null));
+    });
+    var calls = rec ? rec.steps.filter(function (s) { return s.k === "tool"; }).length : t.tool_calls;
+    return h("div", { class: "term steps-wrap" },
+      h("div", { class: "term-head" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+        h("span", { class: "term-name", text: "What the agent did" }),
+        h("span", { class: "term-stats", text: plural(calls, "tool call") + " · click one to see its output" })),
+      list);
+  }
+
+  // ---------- cost per prompt ----------
+  function viewCosts() {
+    var R = run(), body = h("tbody", null), known = R.sessions.some(function (s) { return s.summary.cost_usd != null; });
+    R.sessions.forEach(function (s) {
+      add(body, h("tr", { class: "tier" }, h("td", { colspan: 8 },
+        h("span", { class: "tier-n", text: two(s.n) }), h("span", { class: "tier-name", text: s.title }),
+        h("span", { class: "tier-desc", text: plural(s.turns.length, "prompt") + " · " + money(s.summary.cost_usd) }))));
+      s.turns.forEach(function (t) {
+        var fresh = Math.max((t.input_tokens || 0) - (t.cached_tokens || 0) - (t.cache_write_tokens || 0), 0);
+        add(body, h("tr", null,
+          h("td", { class: "num", text: t.turn }),
+          h("td", null, h("span", { class: "cost-prompt", title: t.prompt, text: t.prompt.length > 90 ? t.prompt.slice(0, 90) + "…" : t.prompt })),
+          h("td", { class: "num", text: dur(t.duration_s) }),
+          h("td", { class: "num", text: nf.format(fresh) }), h("td", { class: "num", text: nf.format(t.cache_write_tokens || 0) }),
+          h("td", { class: "num", text: nf.format(t.cached_tokens || 0) }), h("td", { class: "num", text: nf.format(t.output_tokens) }),
+          h("td", { class: "num", text: money(t.cost_usd) })));
+      });
+    });
+    var tt = totals(R);
+    var table = h("table", { class: "table costs" },
+      h("thead", null, h("tr", null, h("th", { class: "num", text: "Prompt" }), h("th", { text: "What was asked" }), h("th", { class: "num", text: "Time" }),
+        h("th", { class: "num", text: "New input" }), h("th", { class: "num", text: "Cache writes" }), h("th", { class: "num", text: "Cached input" }),
+        h("th", { class: "num", text: "Output" }), h("th", { class: "num", text: "Cost" }))), body,
+      h("tfoot", null, h("tr", null, h("td", { colspan: 7, class: "glance-name", text: "Total for " + plural(tt.turns, "prompt") }), h("td", { class: "num", text: money(tt.cost) }))));
+    return [h("div", { class: "scroll" }, table),
+      h("p", { class: "foot", text: known ? "Token counts are what the recorder logged for each model call, added up per prompt. Cost uses list prices per million tokens: new input $8, cache writes $10, cached input $0.20, output $40. The prompts of a milestone add up to its cost in the table at the top, give or take a cent or two of rounding."
+        : "Token counts are what the recorder logged for each model call, added up per prompt. This model has no public prices, so no cost is shown." })];
+  }
+
+  // ---------- packages ----------
+  function viewPackages() {
+    var R = run();
+    var table = h("table", { class: "table dl" },
+      h("thead", null, h("tr", null, h("th", { text: "Milestone" }), h("th", { text: "Session package" }), h("th", { class: "num", text: "Size" }),
+        h("th", { class: "num", text: "Prompts" }), h("th", { text: "Commit" }))),
+      h("tbody", null, R.sessions.map(function (s) {
+        return h("tr", null,
+          h("td", { class: "glance-name" }, h("span", { class: "idx", text: two(s.n) }), s.title),
+          h("td", null, h("span", { class: "pkg", text: s.package }), h("span", { class: "sha", text: "sha256 " + s.sha256 }), h("span", { class: "sha", text: "chat " + s.session_id })),
+          h("td", { class: "num", text: size(s.zip_bytes) }),
+          h("td", { class: "num", text: s.summary.turns }),
+          h("td", null, s.commit ? h("a", { class: "commit", href: R.repo + "/commit/" + s.commit, text: s.commit }) : "none"));
+      })));
+    return [h("div", { class: "scroll" }, table),
+      h("p", { class: "foot", text: "Each package holds every prompt, tool call and file change from its chat, a copy of the project before and after every prompt, and what is needed to rebuild the machine it ran on. The packages are kept on the build machine; this page does not host them. The commit is the project as pushed at the end of the milestone." })];
+  }
+
+  window.addEventListener("hashchange", function () { show(location.hash.slice(1)); });
+  renderHead(); renderRuns(); renderGlance(); show(location.hash.slice(1) || "checks");
+})();
+</script>
+</body>
+</html>

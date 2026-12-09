@@ -1,0 +1,80 @@
+{
+ "machines": [
+  {
+   "name": "inkbox",
+   "server": "root@inkbox",
+   "chat_user": "mira",
+   "slots": 0,
+   "note": "fake Ink backend, test only"
+  },
+  {
+   "name": "delta",
+   "server": "root@delta.example",
+   "chat_user": "eve",
+   "slots": 1,
+   "note": "real account"
+  },
+  {
+   "name": "violet",
+   "server": "root@violet.example",
+   "chat_user": "kit",
+   "slots": 1,
+   "note": "real account"
+  },
+  {
+   "name": "tangle",
+   "server": "root@tangle.example",
+   "chat_user": "leo",
+   "slots": 1,
+   "note": "real account"
+  },
+  {
+   "name": "bluff",
+   "server": "root@bluff.example",
+   "chat_user": "liv",
+   "slots": 1,
+   "note": "real account"
+  },
+  {
+   "name": "quartz",
+   "server": "root@quartz.example",
+   "chat_user": "mae",
+   "slots": 1,
+   "note": "real account"
+  }
+ ],
+ "personas": {
+  "direct": "an experienced engineer who knows what they want from a spreadsheet, writes short direct messages in lower case, and expects things to work when told they are done",
+  "maker": "an experienced engineer who draws a lot of architecture diagrams and knows what they want from a diagram editor, writes short direct messages in lower case, and expects things to work when told they are done",
+  "minicad": "a mechanical designer who has drawn in CAD programs for years and now writes software too, writes short direct messages in lower case, cares that every length and angle is exact, and expects things to work when told they are done",
+  "minipdf": "an experienced engineer who reads long technical PDFs all day and is tired of slow viewers, writes short direct messages in lower case, and expects things to work when told they are done",
+  "minicode": "an experienced engineer who lives in a code editor all day and knows exactly how one should feel, writes short direct messages in lower case, and expects things to work when told they are done",
+  "miniterm": "an experienced systems engineer who spends the whole day in a terminal and notices every glitch in one, writes short direct messages in lower case, and expects things to work when told they are done"
+ },
+ "projects": [
+  {
+   "roadmap": "roadmap-minidraw.json",
+   "persona": "maker"
+  },
+  {
+   "roadmap": "roadmap-minicad.json",
+   "persona": "minicad",
+   "machine": "violet"
+  },
+  {
+   "roadmap": "roadmap-minipdf.json",
+   "persona": "minipdf",
+   "machine": "tangle"
+  },
+  {
+   "roadmap": "roadmap-minicode.json",
+   "persona": "minicode",
+   "machine": "bluff"
+  },
+  {
+   "roadmap": "roadmap-miniterm.json",
+   "persona": "miniterm",
+   "machine": "quartz"
+  }
+ ]
+}

@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Run a project's trajectories through the Ink driver, one after another.
+
+  pipeline.py roadmap.json [--from N] [--to M]
+
+Each trajectory is one chat: start on the repo, send prompts written by a user simulator,
+end, copy the finished project back, commit and push it so the next trajectory starts from it.
+State is kept in runs/<project>/state.json, so a rerun goes on with the next trajectory."""
+import argparse, json, os, re, shlex, subprocess, sys, time
+from pathlib import Path
+import checker
+
+HERE = Path(__file__).resolve().parent
+BANNED = re.compile(r"\b(ink|pipeline|trajector(y|ies)|benchmarks?|automation|automated|simulat\w*|dataset|data collection|harness|chatbot|language model|llm)\b", re.I)
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+HARD = re.compile(r"left the environment incomplete|will be held|can ship", re.I)
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def ssh(server, command, stdin=None, timeout=3600):
+    p = subprocess.run(["ssh", "-T", "-o", "ServerAliveInterval=30", server, command], input=stdin,
+                       capture_output=True, text=True, timeout=timeout)
+    return p.returncode, p.stdout, p.stderr
+
+
+def drive(cfg, args, stdin=None, timeout=3600):
+    cmd = "setsid -w setpriv --clear-groups python3 /root/drive.py --as %s %s" % (shlex.quote(cfg["chat_user"]), args)
+    code, out, err = ssh(cfg["server"], cmd, stdin, timeout)
+    line = {}
+    for l in reversed(err.strip().splitlines()):
+        m = re.match(r"^(start|turn|end|answer|wait|status) (\{.*\})$", l.strip())
+        if m:
+            line = json.loads(m.group(2))
+            break
+    return code, out, line, err
+
+
+WRITER_MODEL = os.environ.get("WRITER_MODEL", "")   # the model that plays the user and reviews replies; roadmap key "writer_model"
+
+
+def ask_model(system, user, tries=3):
+    for _ in range(tries):
+        p = subprocess.run(["claude", "-p", "--system-prompt", system, "--tools", "", "--no-session-persistence"]
+                           + (["--model", WRITER_MODEL] if WRITER_MODEL else []),
+                           input=user, capture_output=True, text=True, timeout=300, cwd=str(HERE))
+        text = p.stdout.strip()
+        if p.returncode == 0 and text:
+            return text
+        time.sleep(5)
+    raise RuntimeError("the prompt writer gave no answer: " + p.stderr[-300:])
+
+
+ASK_SMALL = """- One small ask per message: a single flag, a single behaviour, a single fix. Something that takes a few minutes, not a whole stage of the plan. Never bundle two or more features into one message, and never ask for "everything" or "all of" a goal at once; the goals get covered over several messages.
+- Do not ask for extra work around the ask: no "and add tests and update the docs and benchmark it" unless that is the one thing you want this time. Do not ask for reports, tables, full comparisons or long explanations.
+- Say what you want in everyday words, not how to build it. Examples of the tone: "can you make -n work with several files too", "hm that printed the filename twice, can you look", "ok nice. now -i please"."""
+# A product-sized session: each message is a whole piece of the product, the kind of ask that keeps an engineer busy
+# for a good part of an hour and touches many files.
+ASK_BIG = """- One whole piece of the product per message: a complete feature as its user meets it, end to end (what is on screen, how it behaves, how it is saved, what happens on bad input), the kind of thing that takes an engineer most of an hour and touches many files. Not a single flag or a one-line fix, and not the whole plan at once.
+- You may add one or two sentences on how it should behave in the cases you care about. You expect it to work when the assistant says it is done, so you can say you want to see it working (a test run, a screenshot, real output).
+- Say what you want in everyday words, not how to build it. Examples of the tone: "ok now formulas. cells that start with = should work out sums, ranges like A1:B9, the usual + - * /, and update when a cell they point at changes. show me a sheet where that works", "hm the sort broke the formulas that pointed at those rows, can you fix that and make sure undo puts it back"."""
+
+
+def user_system(cfg):
+    persona = ("\nHow you come across: " + cfg["persona"]) if cfg.get("persona") else ""
+    return USER_SYSTEM.format(about=cfg["about"], persona=persona, ask=ASK_BIG if cfg.get("floor") and cfg.get("ask") != "small" else ASK_SMALL)
+
+
+USER_SYSTEM = """You write the next message a developer types to their coding assistant. You are that developer.
+Output only the message itself: no quotes, no preface, no explanation.
+
+Who you are: {about}{persona}
+
+How you write:
+- Like a real person typing fast at a terminal: casual, short (1 to 3 sentences), lowercase is fine, no bullet lists, no markdown, no formal wording. Small typos or a dropped word now and then are fine.
+{ask}
+- React to what the assistant just said in a few words when it fits (ok, nice, hm, that's wrong), then the next ask.
+- Never ask for anything to be installed or downloaded, never ask to add a crate, never ask to push or publish.
+- Never mention chats, sessions, turns, prompts, AI, models, tests of the assistant, or how many messages are left.
+- Never repeat a message you already sent."""
+
+
+def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
+    parts = ["THE PROJECT PLAN (for you only; the assistant has not seen it):"]
+    for i, t in enumerate(cfg["trajectories"], 1):
+        mark = "  <- you are working on this now" if i == n else ("  (done)" if i < n else "")
+        parts.append("%d. %s: %s%s" % (i, t["theme"], t["goals"] if i <= n else "(later)", mark))
+    if traj.get("style"):
+        parts.append("\nHOW THIS SESSION GOES: " + traj["style"])
+    if notes:
+        parts.append("\nWHAT EXISTS SO FAR (from your earlier work sessions on this project):")
+        parts += ["Session %d: %s" % (i, s) for i, s in enumerate(notes, 1)]
+    else:
+        parts.append("\nNothing exists yet beyond " + cfg.get("empty", "an empty Cargo project that prints its name") + ".")
+    if transcript:
+        parts.append("\nTHIS WORK SESSION SO FAR:")
+        for t in transcript:
+            parts.append("YOU: " + t["prompt"])
+            parts.append("ASSISTANT: " + t["reply"][-3500:])
+    else:
+        parts.append("\nThis work session has not started. The assistant starts with only the repository in front of it, "
+                     "and remembers nothing of earlier sessions. Open by saying in a sentence where the project stands "
+                     "(point it at DESIGN.md, FEATURES.md and CHANGELOG.md if they exist) and what you want first from this session's goals.")
+    if last:
+        parts.append("\nNEXT MESSAGE: this is your last message of the session. Ask it to " + (traj.get("wrap") or cfg["default_wrap"])
+                     + ". Use your own words, as one short message.")
+    elif verdict and verdict["ask"] == "fix":
+        parts.append("\nNEXT MESSAGE: something from your last ask is not right: " + verdict["problem"]
+                     + " Say so in your own words, as someone who just noticed it, and ask for it to be put right and shown working.")
+    elif verdict and verdict["ask"] == "bigger" and cfg.get("ask") != "small":
+        parts.append("\nNEXT MESSAGE: your asks so far were small. Ask now for the next whole piece of this session's goals, "
+                     "a complete feature end to end that touches several parts of the code, in one message.")
+    elif advice == "widen":
+        parts.append("\nNEXT MESSAGE: ask for something from this session's goals that touches other parts of the code "
+                     "(another feature, its tests, its docs), not more polish of the same spot.")
+    else:
+        parts.append("\nNEXT MESSAGE: carry on with this session's goals. Pick the most natural next thing.")
+    return "\n".join(parts)
+
+
+def write_prompt(cfg, traj, n, notes, transcript, advice, last, sent, verdict=None):
+    system = user_system(cfg)
+    context = user_context(cfg, traj, n, notes, transcript, advice, last, verdict)
+    for _ in range(4):
+        text = ask_model(system, context).strip().strip('"').strip()
+        bad = BANNED.search(text)
+        if len(text) >= 25 and not bad and text not in sent:
+            return text
+        context += "\n\n(Your last draft was rejected: %s. Write a different one.)" % (
+            "it used the word '%s'" % bad.group(0) if bad else "it was too short or a repeat")
+    raise RuntimeError("no usable prompt after 4 drafts")
+
+
+def summarize(cfg, traj, transcript):
+    system = ("You summarize a developer's work session on their project. Answer with one JSON object and nothing else: "
+              '{"commit": "<one line git commit subject, imperative, under 70 characters, no trailing period>", '
+              '"notes": "<3 to 6 plain sentences: what now exists and works, what was left unfinished or known broken>"}')
+    body = "Session theme: %s\n\n" % traj["theme"] + "\n".join(
+        "DEVELOPER: %s\nASSISTANT: %s" % (t["prompt"], t["reply"][-3000:]) for t in transcript)
+    for _ in range(3):
+        text = ask_model(system, body)
+        m = re.search(r"\{.*\}", text, re.S)
+        try:
+            d = json.loads(m.group(0))
+            if d.get("commit") and d.get("notes") and not BANNED.search(d["commit"]):
+                return d
+        except Exception:
+            pass
+    return {"commit": traj["theme"], "notes": "Worked on: " + traj["goals"]}
+
+
+def push_back(cfg, project_path, job, message):
+    local = Path(os.path.expanduser(cfg["local"]))
+    # The job's own link names the project wherever it is now: a finished project is moved out of ~/work.
+    for _ in range(6):
+        code, out, _e = ssh(cfg["server"], "p=$(readlink -f %s/project) && test -f \"$p/%s\" && echo \"$p\""
+                            % (shlex.quote(job), cfg.get("marker", "Cargo.toml")))
+        project_path = out.strip()
+        if project_path:
+            break
+        time.sleep(10)
+    else:
+        raise RuntimeError("the finished project was not found on the server")
+    for attempt in range(3):
+        done = subprocess.run(["rsync", "-a", "--delete", "--exclude", ".git", "--exclude", "target", "--exclude", "build", "--exclude", ".ink",
+                               "--exclude", "scratch",
+                               "%s:%s/" % (cfg["server"], project_path), str(local) + "/"])
+        if done.returncode == 0:
+            break
+        time.sleep(10)
+        project_path = ssh(cfg["server"], "readlink -f %s/project" % shlex.quote(job))[1].strip() or project_path
+    else:
+        raise RuntimeError("copying the finished project back failed")
+    git = ["git", "-C", str(local)]
+    subprocess.run(git + ["add", "-A"], check=True)
+    if subprocess.run(git + ["diff", "--cached", "--quiet"]).returncode == 0:
+        log("nothing changed in the project; no commit")
+        return None
+    subprocess.run(git + ["commit", "-q", "-m", message], check=True)
+    subprocess.run(["env", "-u", "GITHUB_TOKEN"] + git + ["push", "-q", "origin", "HEAD"], check=True)
+    return subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def run_trajectory(cfg, n, state, run_dir):
+    traj = cfg["trajectories"][n - 1]
+    out = run_dir / ("traj-%02d" % n)
+    out.mkdir(parents=True, exist_ok=True)
+    name = cfg.get("chat_prefix", "grep") + LETTERS[(n - 1) % 26] + LETTERS[int(time.time()) % 26]
+    model = (" --env TERM_MODEL=%s" % shlex.quote(cfg["model"])) if cfg.get("model") else ""
+    log("trajectory %d (%s): starting chat %s" % (n, traj["theme"], name))
+    code, _, start, err = drive(cfg, "start %s %s --env INK_UPLOAD_KEY_FILE=/opt/term/none.key%s --timeout 1200"
+                                % (name, shlex.quote(cfg["repo"]), model), timeout=1500)
+    (out / "start.json").write_text(json.dumps(start, indent=1))
+    if code != 0 or not start.get("ok"):
+        log("start failed (%s): %s %s" % (code, start, err[-300:]))
+        if start.get("state") not in (None, "refused"):
+            drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
+        return False
+    if start.get("start_flags"):
+        log("start flags:", start["start_flags"])
+    transcript, advice, sent, held = [], "continue", set(state["sent"]), False
+    lines, verdict, sized = [], None, bool(cfg.get("floor"))
+    try:
+        # Up to two turns past max_turns, used only when the checker rejects a wrap-up (2026-12-09: a chat ended on a
+        # wrap-up reply the checker had marked not done).
+        for t in range(1, cfg["max_turns"] + 3):
+            if sized:
+                # The checker decides: wrap up once the session is big enough, or at once when it has run too long.
+                last = t >= cfg["max_turns"] or bool(verdict and (verdict["must_end"] or (t > cfg["min_turns"] and verdict["may_end"])))
+            else:
+                last = t >= cfg["max_turns"] or (t > cfg["min_turns"] and advice in ("wrap_up", "done"))
+            prompt = write_prompt(cfg, traj, n, state["notes"], transcript, advice, last, sent, verdict)
+            (out / ("turn-%02d.prompt.txt" % t)).write_text(prompt)
+            log("turn %d prompt: %s" % (t, prompt.replace("\n", " ")[:160]))
+            sent_at = time.time()
+            code, reply, line, err = drive(cfg, "turn %s --timeout 2400" % name, stdin=prompt, timeout=2700)
+            waits = 0
+            while code in (75, 10, 124) and waits < 8:
+                waits += 1
+                if code == 75:
+                    time.sleep(min(int(line.get("retry_after") or 60), 600))
+                    code, reply, line, err = drive(cfg, "turn %s --timeout 2400" % name, stdin=prompt, timeout=2700)
+                elif code == 10:
+                    q = json.dumps(line.get("question"))
+                    answer = ask_model(user_system(cfg),
+                                       "Your assistant stopped to ask you this:\n%s\n\nAnswer it in one or two short sentences. "
+                                       "If you have no strong view, tell it to use its own judgment." % q)
+                    log("agent asked a question; answering:", answer[:120])
+                    drive(cfg, "answer %s" % name, stdin=answer, timeout=300)
+                    code, reply, line, err = drive(cfg, "wait %s --timeout 2400" % name, timeout=2700)
+                else:
+                    code, reply, line, err = drive(cfg, "wait %s --timeout 2400" % name, timeout=2700)
+            # The driver's own count misses the time before a background job woke the agent: use the clock.
+            line["driver_seconds"] = line.get("seconds")
+            line["seconds"] = round(max(float(line.get("seconds") or 0), time.time() - sent_at), 1)
+            (out / ("turn-%02d.reply.txt" % t)).write_text(reply)
+            (out / ("turn-%02d.json" % t)).write_text(json.dumps(line, indent=1))
+            if code != 0:
+                held = True
+                log("turn %d failed (exit %s): %s" % (t, code, (line.get("hold") or line.get("problem") or err[-200:])))
+                break
+            sent.add(prompt)
+            state["sent"].append(prompt)
+            transcript.append({"prompt": prompt, "reply": reply})
+            advice = line.get("next") or "continue"
+            log("turn %d done in %ss: files %s, next %s, hold %s" % (t, line.get("seconds"), line.get("files"), advice, line.get("hold")))
+            if line.get("abandon") or any("kept as scratch" not in h for h in (line.get("hold") or [])):
+                held = True
+                log("this chat can no longer ship; ending it")
+                break
+            lines.append(line)
+            if sized or cfg.get("check"):
+                verdict = checker.check(cfg, ssh, ask_model, start["project"], lines, transcript, t)
+                (out / ("turn-%02d.check.json" % t)).write_text(json.dumps(verdict, indent=1))
+                log("check: %s min, %s files, +%s -%s lines, work done %s%s; short of floor: %s; next ask: %s" % (
+                    verdict["minutes"], verdict["files"], verdict["added"], verdict["deleted"], verdict["work_done"],
+                    (" (" + verdict["problem"] + ")") if verdict["problem"] else "", ", ".join(verdict["short"]) or "nothing", verdict["ask"]))
+            if last:
+                if sized and verdict and not verdict["work_done"] and t < cfg["max_turns"] + 2:
+                    log("the wrap-up was not done; asking again")
+                    continue
+                break
+    finally:
+        # Ink builds from 2026-12-07 keep tool outputs and file diffs in their database; the kit reads the blob folder.
+        ssh(cfg["server"], "runuser -u %s -- python3 /usr/local/lib/export_blobs.py" % shlex.quote(cfg["chat_user"]), timeout=120)
+        code, _, end, err = drive(cfg, "end %s --timeout 2400" % name, timeout=2700)
+        (out / "end.json").write_text(json.dumps(end, indent=1))
+        log("chat ended:", end.get("state"), end.get("problem") or "", end.get("package") or "")
+    if held or end.get("state") not in ("delivered", "upload_skipped") or not end.get("package"):
+        return False
+    summary = summarize(cfg, traj, transcript)
+    commit = push_back(cfg, start["project"], start["job"], summary["commit"])
+    log("pushed %s: %s" % (commit, summary["commit"]))
+    if cfg.get("upload"):  # roadmap key "upload": send the package with the kit's own ink-upload once the milestone is pushed
+        u = shlex.quote(cfg["chat_user"])
+        sent_line = ssh(cfg["server"], "runuser -u %s -- env -i HOME=/home/%s USER=%s LOGNAME=%s LANG=C.UTF-8 "
+                        "PATH=/home/%s/.local/bin:/usr/local/bin:/usr/bin:/bin /opt/term/bin/ink-upload %s"
+                        % (u, u, u, u, u, shlex.quote(end["package"])), timeout=900)
+        log("upload:", (sent_line[1] + sent_line[2]).strip()[-200:])
+    state["notes"].append(summary["notes"])
+    state["done"].append({"n": n, "theme": traj["theme"], "chat": name, "turns": len(transcript), "state": end.get("state"),
+                          "package": end.get("package"), "job": start.get("job"), "commit": commit,
+                          "minutes": round(sum(float(l.get("seconds") or 0) for l in lines) / 60, 1),
+                          "check": verdict})
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("roadmap")
+    ap.add_argument("--from", dest="first", type=int)
+    ap.add_argument("--to", dest="last", type=int)
+    a = ap.parse_args()
+    cfg = json.loads(Path(a.roadmap).read_text())
+    global WRITER_MODEL
+    WRITER_MODEL = cfg.get("writer_model") or WRITER_MODEL
+    run_dir = HERE / "runs" / cfg["project"]
+    run_dir.mkdir(parents=True, exist_ok=True)
+    sfile = run_dir / "state.json"
+    state = json.loads(sfile.read_text()) if sfile.exists() else {"done": [], "notes": [], "sent": []}
+    first = a.first or len(state["done"]) + 1
+    last = a.last or len(cfg["trajectories"])
+    if first != len(state["done"]) + 1:
+        sys.exit("trajectory %d is next (state.json has %d done)" % (len(state["done"]) + 1, len(state["done"])))
+    for n in range(first, last + 1):
+        tries = int(cfg.get("tries", 3))   # roadmap key "tries": how often one milestone may start over
+        for attempt in range(1, tries + 1):
+            if run_trajectory(cfg, n, state, run_dir / ("try-%d" % attempt if attempt > 1 else "")):
+                break
+            log("trajectory %d did not produce a package (attempt %d of %d); nothing pushed" % (n, attempt, tries))
+        else:
+            sfile.write_text(json.dumps(state, indent=1))
+            sys.exit("trajectory %d failed %d times; stopping" % (n, tries))
+        sfile.write_text(json.dumps(state, indent=1))
+    log("finished trajectories %d to %d" % (first, last))
+
+
+if __name__ == "__main__":
+    main()
