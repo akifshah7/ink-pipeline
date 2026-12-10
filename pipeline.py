@@ -440,6 +440,18 @@ def run_trajectory(cfg, n, state, run_dir):
         log("chat ended:", end.get("state"), end.get("problem") or "", end.get("package") or "")
     if held or end.get("state") not in ("delivered", "upload_skipped") or not end.get("package"):
         return False
+    # The kit can cut a package short (minidraw 8 shipped 8 of its 12 turns, 2026-12-09) while the project keeps the
+    # work of every turn: the next chat would then start from work no package shows. Such a milestone is not done.
+    _c, so, _l, se = drive(cfg, "status %s" % name, timeout=300)
+    try:
+        text = so if "{" in so else se
+        st = json.loads(text[text.find("{"):text.rfind("}") + 1])
+    except Exception:
+        st = {}
+    if st.get("trimmed") or st.get("turns_lost") or (st.get("turns_shipped") is not None and st.get("turns_shipped") != len(transcript)):
+        log("NOT uploaded: the package holds %s of %d turns (%s); the project is ahead of the package, so the next chat must not start from it"
+            % (st.get("turns_shipped"), len(transcript), "; ".join(st.get("lost_why") or []) or "no reason given"))
+        return False
     summary = summarize(cfg, traj, transcript)
     commit = push_back(cfg, start["project"], start["job"], summary["commit"])
     log("pushed %s: %s" % (commit, summary["commit"]))
