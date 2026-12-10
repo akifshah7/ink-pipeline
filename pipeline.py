@@ -338,7 +338,11 @@ def run_trajectory(cfg, n, state, run_dir):
                 while True:
                     _c, so, _l, se = drive(cfg, "status %s" % name, timeout=300)
                     text = so if "{" in so else se
-                    st = json.loads(text[text.find("{"):text.rfind("}") + 1])
+                    try:
+                        st = json.loads(text[text.find("{"):text.rfind("}") + 1])
+                    except ValueError:   # the box did not answer this time (2026-12-11: a resume died here)
+                        time.sleep(30)
+                        continue
                     if st.get("state") != "turn":
                         break
                     time.sleep(30)
