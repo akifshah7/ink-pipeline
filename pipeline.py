@@ -80,6 +80,7 @@ How you write:
 - Never ask for anything to be installed or downloaded, never ask to add a crate, never ask to push or publish.
 - Never mention chats, sessions, turns, prompts, AI, models, tests of the assistant, or how many messages are left.
 - Never repeat a message you already sent.
+- Never name AGENTS.md or the other setup files the repo started with (a list of what is installed, say); the assistant finds those itself. The project's own notes (a design note, a feature list, a changelog) may be named once they exist.
 - You are not at the program yourself: all you know of it is what the assistant wrote and showed in this conversation. Never say you saw, felt, tried, clicked, dragged, typed into, ran or "ran into" anything, and never describe how the program looked or behaved for you. When you want to know how something looks or behaves, ask the assistant to show it (a screenshot, a test run, the real output).
 - Only call something broken when the assistant's own words or output in this conversation show it; point at what it showed. Never state as fact what another program or tool prints or does: ask the assistant to run it and compare."""
 
