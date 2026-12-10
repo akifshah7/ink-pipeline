@@ -112,10 +112,15 @@ def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
             parts.append("YOU: " + t["prompt"])
             parts.append("ASSISTANT: " + t["reply"][-3500:])
     else:
-        parts.append("\nThis work session has not started. The assistant starts with only the repository in front of it, "
+        if n == 1:
+            parts.append("\nThis is the very first session of the project: nothing has been built and there was no earlier "
+                         "session, so do not speak of a last time, of where you left off, or of design notes or a changelog to catch up on (none exist yet). "
+                         "Open as someone starting a new project today.")
+        else:
+          parts.append("\nThis work session has not started. The assistant starts with only the repository in front of it, "
                      "and remembers nothing of earlier sessions, so somewhere in this first message it has to be told to read "
-                     "up on the project before changing anything (the repository's own notes: DESIGN.md, FEATURES.md, "
-                     "CHANGELOG.md, if they exist). How you open it this time: " + OPENERS[(n * 7 + len(cfg["project"])) % len(OPENERS)])
+                       "up on the project before changing anything (the repository's own notes: DESIGN.md, FEATURES.md, "
+                       "CHANGELOG.md, if they exist). How you open it this time: " + OPENERS[(n * 7 + len(cfg["project"])) % len(OPENERS)])
         earlier = []
         for f in sorted((HERE / "runs" / cfg["project"]).glob("traj-*/turn-01.prompt.txt")):
             if f.parent.name != "traj-%02d" % n:
@@ -199,7 +204,10 @@ def push_back(cfg, project_path, job, message):
         log("nothing changed in the project; no commit")
         return None
     subprocess.run(git + ["commit", "-q", "-m", message], check=True)
-    subprocess.run(["env", "-u", "GITHUB_TOKEN"] + git + ["push", "-q", "origin", "HEAD"], check=True)
+    if cfg.get("push"):  # off unless the project file says "push": true (the user's decision, 2026-12-10)
+        subprocess.run(["env", "-u", "GITHUB_TOKEN"] + git + ["push", "-q", "origin", "HEAD"], check=True)
+    else:
+        log("not pushed to GitHub (push is off); the commit is local only")
     return subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
 
 
@@ -217,13 +225,24 @@ def run_trajectory(cfg, n, state, run_dir):
         code, err, start = 0, "", json.loads((out / "start.json").read_text())
     else:
         log("trajectory %d (%s): starting chat %s" % (n, traj["theme"], name))
+        if cfg.get("folder"):
+            # The project lives in one folder on the box and every milestone is a session in it (the kit's
+            # TERM_SAME_FOLDER mode): nothing is cloned and nothing goes to GitHub.
+            same = "last" if n >= int(cfg.get("total") or len(cfg["trajectories"])) else "1"
+            source = "--folder %s --env TERM_SAME_FOLDER=%s" % (shlex.quote(cfg["folder"]), same)
+        else:
+            source = shlex.quote(cfg["repo"])
         code, _, start, err = drive(cfg, "start %s %s --env INK_UPLOAD_KEY_FILE=/opt/term/none.key%s --timeout 1200"
-                                    % (name, shlex.quote(cfg["repo"]), model), timeout=1500)
+                                    % (name, source, model), timeout=1500)
         (out / "start.json").write_text(json.dumps(start, indent=1))
     if code != 0 or not start.get("ok"):
         log("start failed (%s): %s %s" % (code, start, err[-300:]))
         if start.get("state") not in (None, "refused"):
             drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
+        return False
+    if cfg.get("folder") and not resume and start.get("project") != cfg["folder"]:
+        log("the chat started in %s, not in the project's folder %s; closing it" % (start.get("project"), cfg["folder"]))
+        drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
         return False
     # The chat must start from the project as it was last pushed. The kit can hand a new chat a folder an earlier,
     # failed chat left behind (miniterm 6 started from the code before milestone 5 and its push dropped that work).
@@ -233,7 +252,7 @@ def run_trajectory(cfg, n, state, run_dir):
     _c, got, _e = ssh(cfg["server"], "git -C %s -c safe.directory='*' rev-parse HEAD; "
                       "git -C %s -c safe.directory='*' status --porcelain | wc -l" % (proj, proj))
     got = got.split()
-    if not resume and want and start.get("project") and (len(got) != 2 or got[0] != want or got[1] != "0"):
+    if not cfg.get("folder") and not resume and want and start.get("project") and (len(got) != 2 or got[0] != want or got[1] != "0"):
         log("the chat's folder %s is not the pushed project (%s, want %s): closing it and moving the folder aside"
             % (start["project"], " ".join(got)[:60], want[:7]))
         drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
