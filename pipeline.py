@@ -55,12 +55,12 @@ def ask_model(system, user, tries=3):
 
 ASK_SMALL = """- One small ask per message: a single flag, a single behaviour, a single fix. Something that takes a few minutes, not a whole stage of the plan. Never bundle two or more features into one message, and never ask for "everything" or "all of" a goal at once; the goals get covered over several messages.
 - Do not ask for extra work around the ask: no "and add tests and update the docs and benchmark it" unless that is the one thing you want this time. Do not ask for reports, tables, full comparisons or long explanations.
-- Say what you want in everyday words, not how to build it. Examples of the tone: "can you make -n work with several files too", "hm that printed the filename twice, can you look", "ok nice. now -i please"."""
+- Say what you want in everyday words, not how to build it. Examples of the tone: "can you make -n work with several files too", "hm that printed the filename twice, can you look", "nice. now -i please"."""
 # A product-sized session: each message is a whole piece of the product, the kind of ask that keeps an engineer busy
 # for a good part of an hour and touches many files.
 ASK_BIG = """- One whole piece of the product per message: a complete feature as its user meets it, end to end (what is on screen, how it behaves, how it is saved, what happens on bad input), the kind of thing that takes an engineer most of an hour and touches many files. Not a single flag or a one-line fix, and not the whole plan at once.
 - You may add one or two sentences on how it should behave in the cases you care about. You expect it to work when the assistant says it is done, so you can say you want to see it working (a test run, a screenshot, real output).
-- Say what you want in everyday words, not how to build it. Examples of the tone: "ok now formulas. cells that start with = should work out sums, ranges like A1:B9, the usual + - * /, and update when a cell they point at changes. show me a sheet where that works", "hm the sort broke the formulas that pointed at those rows, can you fix that and make sure undo puts it back"."""
+- Say what you want in everyday words, not how to build it. Examples of the tone: "now formulas. cells that start with = should work out sums, ranges like A1:B9, the usual + - * /, and update when a cell they point at changes. show me a sheet where that works", "hm the sort broke the formulas that pointed at those rows, can you fix that and make sure undo puts it back"."""
 
 
 def user_system(cfg):
@@ -76,7 +76,7 @@ Who you are: {about}{persona}
 How you write:
 - Like a real person typing fast at a terminal: casual, short (1 to 3 sentences), lowercase is fine, no bullet lists, no markdown, no formal wording. Small typos or a dropped word now and then are fine.
 {ask}
-- React to what the assistant just said in a few words when it fits (ok, nice, hm, that's wrong), then the next ask.
+- React to what the assistant just said in a few words when it fits, then the next ask. Vary how: a word on the result itself ("that count looks right", "hm that's wrong", "nice"), or no reaction at all. Open with "ok" only now and then, never out of habit and never in two messages running.
 - Never ask for anything to be installed or downloaded, never ask to add a crate, never ask to push or publish.
 - Never mention chats, sessions, turns, prompts, AI, models, tests of the assistant, or how many messages are left.
 - Never repeat a message you already sent.
@@ -171,6 +171,18 @@ def claim_check(text, transcript):
         return ""
 
 
+OK_START = re.compile(r"^\W*(ok|okay|k)\b", re.I)
+
+
+def too_many_ok(text, transcript):
+    """An "ok" opening is fine now and then: not when either of the last two messages opened with it, and not when
+    it would make more than about one in five of the session's messages."""
+    if not OK_START.match(text):
+        return False
+    before = [bool(OK_START.match(t["prompt"])) for t in transcript]
+    return any(before[-2:]) or (sum(before) + 1) > max(1, (len(before) + 1) // 5 + 1)
+
+
 def write_prompt(cfg, traj, n, notes, transcript, advice, last, sent, verdict=None):
     system = user_system(cfg)
     context = user_context(cfg, traj, n, notes, transcript, advice, last, verdict)
@@ -178,7 +190,10 @@ def write_prompt(cfg, traj, n, notes, transcript, advice, last, sent, verdict=No
         text = ask_model(system, context).strip().strip('"').strip()
         bad = BANNED.search(text)
         why = ""
-        if len(text) >= 25 and not bad and text not in sent:
+        if len(text) >= 25 and not bad and text not in sent and too_many_ok(text, transcript):
+            why = ('it opens with "ok" again; you have opened with it too often lately. Open another way: react to the '
+                   'result itself in a few words, or go straight to the ask')
+        elif len(text) >= 25 and not bad and text not in sent:
             why = claim_check(text, transcript)
             if not why:
                 return text
