@@ -206,12 +206,23 @@ def write_prompt(cfg, traj, n, notes, transcript, advice, last, sent, verdict=No
 
 
 def tree_mark(cfg):
-    """A fingerprint of the project's folder on the box (every file but .git and the chat tool's own .ink, plus the
-    git HEAD), taken when a chat ends and again before the next one starts: nothing may change in between."""
-    code, out, _e = ssh(cfg["server"], "cd %s && { git -c safe.directory='*' rev-parse HEAD; find . -path ./.git -prune -o -path ./.ink -prune "
-                        "-o \\( -type f -o -type l \\) -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-32"
+    """A fingerprint of the project's folder on the box (the git HEAD plus every file git does not ignore), taken
+    when a chat ends and again before the next one starts: nothing may change in between. Ignored files (build
+    output, scratch) are left out: clean_ignored removes them before each chat."""
+    code, out, _e = ssh(cfg["server"], "cd %s && { git -c safe.directory='*' rev-parse HEAD; git -c safe.directory='*' ls-files -co "
+                        "--exclude-standard -z | LC_ALL=C sort -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-32"
                         % shlex.quote(cfg["folder"]), timeout=900)
     return out.strip() if code == 0 and len(out.strip()) == 32 else ""
+
+
+def clean_ignored(cfg):
+    """Before a chat starts in the project's folder: remove what git ignores (build output, scratch), as a fresh clone
+    would not have it. The kit holds a session that runs a built program left by the session before (minidraw 10,
+    2026-12-11: "ignored_file bin/minidraw", there before the first prompt and used). Ink's own .ink stays."""
+    u = shlex.quote(cfg["chat_user"])
+    code, out, err = ssh(cfg["server"], "cd %s && runuser -u %s -- env HOME=/home/%s git clean -fdXq -- . ':!.ink' && echo cleaned"
+                         % (shlex.quote(cfg["folder"]), u, u), timeout=300)
+    return code == 0 and "cleaned" in out
 
 
 def summarize(cfg, traj, transcript):
@@ -284,6 +295,9 @@ def run_trajectory(cfg, n, state, run_dir):
         if cfg.get("folder"):
             # The chain between chats: the folder must be exactly as the last finished chat left it.
             left = state["done"][-1].get("tree") if state["done"] else cfg.get("start_tree")
+            if not clean_ignored(cfg):
+                log("could not clear the ignored build output in %s; not starting" % cfg["folder"])
+                return False
             now = tree_mark(cfg)
             if left and now != left:
                 log("the folder changed since the last chat ended (%s then, %s now); not starting. Nothing may touch %s between chats."
