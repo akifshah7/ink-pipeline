@@ -79,13 +79,15 @@ How you write:
 - React to what the assistant just said in a few words when it fits (ok, nice, hm, that's wrong), then the next ask.
 - Never ask for anything to be installed or downloaded, never ask to add a crate, never ask to push or publish.
 - Never mention chats, sessions, turns, prompts, AI, models, tests of the assistant, or how many messages are left.
-- Never repeat a message you already sent."""
+- Never repeat a message you already sent.
+- You are not at the program yourself: all you know of it is what the assistant wrote and showed in this conversation. Never say you saw, felt, tried, clicked, dragged, typed into, ran or "ran into" anything, and never describe how the program looked or behaved for you. When you want to know how something looks or behaves, ask the assistant to show it (a screenshot, a test run, the real output).
+- Only call something broken when the assistant's own words or output in this conversation show it; point at what it showed. Never state as fact what another program or tool prints or does: ask the assistant to run it and compare."""
 
 
 # How a session's first message is shaped: one per session, in turn, so a project's sessions do not all open alike.
 OPENERS = [
     "go straight to what you want first today, in your own words, and only then add that it should look through the notes before starting. No recap of what exists.",
-    "start from something you noticed or missed while using the program yourself, which leads into what you want first. Mention reading the notes in passing, naming at most one file.",
+    "start from something the program still cannot do that you want it for, which leads into what you want first (a wish, not something you watched it do). Mention reading the notes in passing, naming at most one file.",
     "ask it to have a look around the repository and its notes first and tell you in a couple of lines where things stand, and say what you want to get into after that.",
     "say what this sitting is about in half a sentence, then the first concrete thing; tell it to check the notes so it does not redo or break what is there. Do not list what is already built.",
     "open with the first ask as a question (can we..., how hard would it be to...), then say the notes in the repo explain how things are done so far.",
@@ -133,7 +135,7 @@ def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
                      + ". Use your own words, as one short message.")
     elif verdict and verdict["ask"] == "fix":
         parts.append("\nNEXT MESSAGE: something from your last ask is not right: " + verdict["problem"]
-                     + " Say so in your own words, as someone who just noticed it, and ask for it to be put right and shown working.")
+                     + " Say so in your own words, as someone who just read the reply and is pointing at what it says or shows, and ask for it to be put right and shown working.")
     elif verdict and verdict["ask"] == "bigger" and cfg.get("ask") != "small":
         parts.append("\nNEXT MESSAGE: your asks so far were small. Ask now for the next whole piece of this session's goals, "
                      "a complete feature end to end that touches several parts of the code, in one message.")
@@ -145,17 +147,55 @@ def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
     return "\n".join(parts)
 
 
+CLAIM_SYSTEM = ("You check one message a developer is about to send to their coding assistant. The developer has never used "
+                "or watched the program: all they know is what the assistant wrote and showed earlier in the conversation. "
+                "Answer with one JSON object and nothing else: "
+                '{"ok": true or false, "why": "<empty, or one plain sentence naming the words at fault>"}. '
+                "ok is false when the message (a) says or implies the developer saw, felt, tried, clicked, dragged, ran or "
+                "used the program or anything else themselves, or describes how it looked or behaved for them; or (b) reports "
+                "a fault, or states what a program or tool prints or does, that the assistant's earlier replies do not show. "
+                "Asking for something to be built, changed, shown, run or compared is always fine, and so is reacting to what "
+                "the assistant itself reported.")
+
+
+def claim_check(text, transcript):
+    """Does the draft claim something its writer cannot know? One short model call; no answer counts as no finding."""
+    seen = "\n\n".join("ASSISTANT REPLY %d (end of it):\n%s" % (i, t["reply"][-2500:])
+                       for i, t in enumerate(transcript[-3:], 1)) or "(the conversation has not started; the assistant has shown nothing yet)"
+    try:
+        answer = ask_model(CLAIM_SYSTEM, "WHAT THE ASSISTANT SHOWED SO FAR:\n%s\n\nTHE MESSAGE TO CHECK:\n%s" % (seen, text), tries=2)
+        d = json.loads(re.search(r"\{.*\}", answer, re.S).group(0))
+        return "" if d.get("ok", True) else (str(d.get("why") or "it claims something you could not know")[:240])
+    except Exception:
+        return ""
+
+
 def write_prompt(cfg, traj, n, notes, transcript, advice, last, sent, verdict=None):
     system = user_system(cfg)
     context = user_context(cfg, traj, n, notes, transcript, advice, last, verdict)
-    for _ in range(4):
+    for _ in range(5):
         text = ask_model(system, context).strip().strip('"').strip()
         bad = BANNED.search(text)
+        why = ""
         if len(text) >= 25 and not bad and text not in sent:
-            return text
+            why = claim_check(text, transcript)
+            if not why:
+                return text
+            log("draft rejected by the claim check:", why)
+            why = ("it says something you cannot know (%s). You have not used the program; ask to be shown instead, "
+                   "and only point at faults the assistant's own output shows" % why)
         context += "\n\n(Your last draft was rejected: %s. Write a different one.)" % (
-            "it used the word '%s'" % bad.group(0) if bad else "it was too short or a repeat")
-    raise RuntimeError("no usable prompt after 4 drafts")
+            why or ("it used the word '%s'" % bad.group(0) if bad else "it was too short or a repeat"))
+    raise RuntimeError("no usable prompt after 5 drafts")
+
+
+def tree_mark(cfg):
+    """A fingerprint of the project's folder on the box (every file but .git and the chat tool's own .ink, plus the
+    git HEAD), taken when a chat ends and again before the next one starts: nothing may change in between."""
+    code, out, _e = ssh(cfg["server"], "cd %s && { git -c safe.directory='*' rev-parse HEAD; find . -path ./.git -prune -o -path ./.ink -prune "
+                        "-o \\( -type f -o -type l \\) -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum; } | sha256sum | cut -c1-32"
+                        % shlex.quote(cfg["folder"]), timeout=900)
+    return out.strip() if code == 0 and len(out.strip()) == 32 else ""
 
 
 def summarize(cfg, traj, transcript):
@@ -226,6 +266,14 @@ def run_trajectory(cfg, n, state, run_dir):
     else:
         log("trajectory %d (%s): starting chat %s" % (n, traj["theme"], name))
         if cfg.get("folder"):
+            # The chain between chats: the folder must be exactly as the last finished chat left it.
+            left = state["done"][-1].get("tree") if state["done"] else cfg.get("start_tree")
+            now = tree_mark(cfg)
+            if left and now != left:
+                log("the folder changed since the last chat ended (%s then, %s now); not starting. Nothing may touch %s between chats."
+                    % (left, now or "unreadable", cfg["folder"]))
+                return False
+            log("chain check:", "the folder is as the last chat left it" if left else "no earlier fingerprint to compare with")
             # The project lives in one folder on the box and every milestone is a session in it (the kit's
             # TERM_SAME_FOLDER mode): nothing is cloned and nothing goes to GitHub.
             same = "last" if n >= int(cfg.get("total") or len(cfg["trajectories"])) else "1"
@@ -379,14 +427,25 @@ def run_trajectory(cfg, n, state, run_dir):
     summary = summarize(cfg, traj, transcript)
     commit = push_back(cfg, start["project"], start["job"], summary["commit"])
     log("pushed %s: %s" % (commit, summary["commit"]))
+    words = [w for w in (cfg.get("private") or []) if w]
+    if cfg.get("upload") and words:  # roadmap key "private": words that must not be in a package (an account name); never upload one that has them
+        scan = ("import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1]);w=[x.lower().encode() for x in sys.argv[2:]]\n"
+                "print(sum(1 for n in z.namelist() if any(x in z.read(n).lower() or x in n.lower().encode() for x in w)))")
+        code, hits, err = ssh(cfg["server"], "python3 -I -c %s %s %s" % (shlex.quote(scan), shlex.quote(end["package"]),
+                              " ".join(shlex.quote(w) for w in words)), timeout=900)
+        if code != 0 or hits.strip() != "0":
+            log("NOT uploaded: %s files in the package hold a private word (or the scan failed: %s)" % (hits.strip() or "?", err.strip()[-120:]))
+            return False
+        log("package scan: no private words")
     if cfg.get("upload"):  # roadmap key "upload": send the package with the kit's own ink-upload once the milestone is pushed
         u = shlex.quote(cfg["chat_user"])
         sent_line = ssh(cfg["server"], "runuser -u %s -- env -i HOME=/home/%s USER=%s LOGNAME=%s LANG=C.UTF-8 "
                         "PATH=/home/%s/.local/bin:/usr/local/bin:/usr/bin:/bin /opt/term/bin/ink-upload %s"
                         % (u, u, u, u, u, shlex.quote(end["package"])), timeout=900)
         log("upload:", (sent_line[1] + sent_line[2]).strip()[-200:])
+    tree = tree_mark(cfg) if cfg.get("folder") else None
     state["notes"].append(summary["notes"])
-    state["done"].append({"n": n, "theme": traj["theme"], "chat": name, "turns": len(transcript), "state": end.get("state"),
+    state["done"].append({"n": n, "tree": tree, "theme": traj["theme"], "chat": name, "turns": len(transcript), "state": end.get("state"),
                           "package": end.get("package"), "job": start.get("job"), "commit": commit,
                           "minutes": round(sum(float(l.get("seconds") or 0) for l in lines) / 60, 1),
                           "check": verdict})

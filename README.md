@@ -40,4 +40,7 @@ Server addresses in this repository are placeholders (`*.example`).
 - `upload`: upload the package after the push.
 - `folder`: an absolute path on the box. Every milestone is then a session in that one folder (the kit's `TERM_SAME_FOLDER` mode): nothing is cloned, `repo` is not needed and nothing goes to GitHub. `total` is the number of milestones in the whole project, so the last one is marked as the last session.
 - `push`: `true` to push each milestone's commit to `repo`. Off by default: the commit stays in the local copy.
+- `private`: a list of words that must not appear in a package (an account name, say). A package that holds one is not uploaded.
 - `tries`: attempts per milestone inside one pipeline start.
+
+Two checks run on their own. Every drafted user message is read against the assistant's last replies and redrafted if the user claims to have seen or tried something themselves, or reports a fault the assistant never showed. In folder mode the project's folder is fingerprinted when a chat ends and again before the next one starts; if anything changed in between, the next chat is not started.
