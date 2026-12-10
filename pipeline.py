@@ -82,6 +82,18 @@ How you write:
 - Never repeat a message you already sent."""
 
 
+# How a session's first message is shaped: one per session, in turn, so a project's sessions do not all open alike.
+OPENERS = [
+    "go straight to what you want first today, in your own words, and only then add that it should look through the notes before starting. No recap of what exists.",
+    "start from something you noticed or missed while using the program yourself, which leads into what you want first. Mention reading the notes in passing, naming at most one file.",
+    "ask it to have a look around the repository and its notes first and tell you in a couple of lines where things stand, and say what you want to get into after that.",
+    "say what this sitting is about in half a sentence, then the first concrete thing; tell it to check the notes so it does not redo or break what is there. Do not list what is already built.",
+    "open with the first ask as a question (can we..., how hard would it be to...), then say the notes in the repo explain how things are done so far.",
+    "one short line on where you left off last time, as you would remember it (loosely, not a list of features), then what is next; say to read the changelog and design notes before touching code.",
+    "start with a greeting or a remark, then the first thing you want, and tell it the project keeps its notes in the repo and to go by those.",
+]
+
+
 def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
     parts = ["THE PROJECT PLAN (for you only; the assistant has not seen it):"]
     for i, t in enumerate(cfg["trajectories"], 1):
@@ -101,8 +113,16 @@ def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
             parts.append("ASSISTANT: " + t["reply"][-3500:])
     else:
         parts.append("\nThis work session has not started. The assistant starts with only the repository in front of it, "
-                     "and remembers nothing of earlier sessions. Open by saying in a sentence where the project stands "
-                     "(point it at DESIGN.md, FEATURES.md and CHANGELOG.md if they exist) and what you want first from this session's goals.")
+                     "and remembers nothing of earlier sessions, so somewhere in this first message it has to be told to read "
+                     "up on the project before changing anything (the repository's own notes: DESIGN.md, FEATURES.md, "
+                     "CHANGELOG.md, if they exist). How you open it this time: " + OPENERS[(n * 7 + len(cfg["project"])) % len(OPENERS)])
+        earlier = []
+        for f in sorted((HERE / "runs" / cfg["project"]).glob("traj-*/turn-01.prompt.txt")):
+            if f.parent.name != "traj-%02d" % n:
+                earlier.append("- " + " ".join(f.read_text().split())[:170])
+        if earlier:
+            parts.append("\nHOW YOU OPENED YOUR EARLIER SESSIONS (do not open like any of these: not the same first words, "
+                         "not the same sentence shape, not the same order of recap, files and ask):\n" + "\n".join(earlier[-8:]))
     if last:
         parts.append("\nNEXT MESSAGE: this is your last message of the session. Ask it to " + (traj.get("wrap") or cfg["default_wrap"])
                      + ". Use your own words, as one short message.")
@@ -189,23 +209,74 @@ def run_trajectory(cfg, n, state, run_dir):
     out.mkdir(parents=True, exist_ok=True)
     name = cfg.get("chat_prefix", "grep") + LETTERS[(n - 1) % 26] + LETTERS[int(time.time()) % 26]
     model = (" --env TERM_MODEL=%s" % shlex.quote(cfg["model"])) if cfg.get("model") else ""
-    log("trajectory %d (%s): starting chat %s" % (n, traj["theme"], name))
-    code, _, start, err = drive(cfg, "start %s %s --env INK_UPLOAD_KEY_FILE=/opt/term/none.key%s --timeout 1200"
-                                % (name, shlex.quote(cfg["repo"]), model), timeout=1500)
-    (out / "start.json").write_text(json.dumps(start, indent=1))
+    # RESUME_CHAT=<chat name>: carry on a chat whose pipeline was stopped (its files are in this milestone's folder).
+    resume = os.environ.pop("RESUME_CHAT", "")
+    if resume:
+        name = resume
+        log("trajectory %d (%s): carrying on chat %s" % (n, traj["theme"], name))
+        code, err, start = 0, "", json.loads((out / "start.json").read_text())
+    else:
+        log("trajectory %d (%s): starting chat %s" % (n, traj["theme"], name))
+        code, _, start, err = drive(cfg, "start %s %s --env INK_UPLOAD_KEY_FILE=/opt/term/none.key%s --timeout 1200"
+                                    % (name, shlex.quote(cfg["repo"]), model), timeout=1500)
+        (out / "start.json").write_text(json.dumps(start, indent=1))
     if code != 0 or not start.get("ok"):
         log("start failed (%s): %s %s" % (code, start, err[-300:]))
         if start.get("state") not in (None, "refused"):
             drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
         return False
+    # The chat must start from the project as it was last pushed. The kit can hand a new chat a folder an earlier,
+    # failed chat left behind (miniterm 6 started from the code before milestone 5 and its push dropped that work).
+    want = subprocess.run(["git", "-C", os.path.expanduser(cfg["local"]), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    proj = shlex.quote(start.get("project") or "")
+    _c, got, _e = ssh(cfg["server"], "git -C %s -c safe.directory='*' rev-parse HEAD; "
+                      "git -C %s -c safe.directory='*' status --porcelain | wc -l" % (proj, proj))
+    got = got.split()
+    if not resume and want and start.get("project") and (len(got) != 2 or got[0] != want or got[1] != "0"):
+        log("the chat's folder %s is not the pushed project (%s, want %s): closing it and moving the folder aside"
+            % (start["project"], " ".join(got)[:60], want[:7]))
+        drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
+        u = shlex.quote(cfg["chat_user"])
+        ssh(cfg["server"], "mkdir -p /home/%s/stale-work && chown %s: /home/%s/stale-work && mv %s /home/%s/stale-work/%s-%d"
+            % (u, u, u, proj, u, shlex.quote(os.path.basename(start["project"])), int(time.time())))
+        cfg["_stale"] = cfg.get("_stale", 0) + 1
+        return run_trajectory(cfg, n, state, run_dir) if cfg["_stale"] <= 3 else False
     if start.get("start_flags"):
         log("start flags:", start["start_flags"])
     transcript, advice, sent, held = [], "continue", set(state["sent"]), False
     lines, verdict, sized = [], None, bool(cfg.get("floor"))
+    blanks, first = 0, 1
+    if resume:
+        # The turns already taken, from their files; the last one's reply may still be on the server only.
+        while (out / ("turn-%02d.prompt.txt" % first)).exists():
+            pf, rf, jf = (out / ("turn-%02d.%s" % (first, e)) for e in ("prompt.txt", "reply.txt", "json"))
+            if not rf.exists():
+                while True:
+                    _c, so, _l, se = drive(cfg, "status %s" % name, timeout=300)
+                    text = so if "{" in so else se
+                    st = json.loads(text[text.find("{"):text.rfind("}") + 1])
+                    if st.get("state") != "turn":
+                        break
+                    time.sleep(30)
+                reply = ssh(cfg["server"], "cat %s/replies/turn-%d.txt" % (shlex.quote(start["job"]), first))[1]
+                rf.write_text(reply)
+                jf.write_text(json.dumps({"seconds": round(time.time() - pf.stat().st_mtime, 1), "files": st.get("files"),
+                                          "next": st.get("next"), "hold": (st.get("hints") or {}).get("hold") or [],
+                                          "resumed": True}, indent=1))
+            line = json.loads(jf.read_text())
+            lines.append(line)
+            transcript.append({"prompt": pf.read_text(), "reply": rf.read_text()})
+            sent.add(pf.read_text())
+            advice = line.get("next") or "continue"
+            first += 1
+        log("carried on after %d turns" % (first - 1))
+        if sized or cfg.get("check"):
+            verdict = checker.check(cfg, ssh, ask_model, start["project"], lines, transcript, first - 1)
     try:
         # Up to two turns past max_turns, used only when the checker rejects a wrap-up (2026-12-09: a chat ended on a
         # wrap-up reply the checker had marked not done).
-        for t in range(1, cfg["max_turns"] + 3):
+        for t in range(first, cfg["max_turns"] + 3):
             if sized:
                 # The checker decides: wrap up once the session is big enough, or at once when it has run too long.
                 last = t >= cfg["max_turns"] or bool(verdict and (verdict["must_end"] or (t > cfg["min_turns"] and verdict["may_end"])))
@@ -217,8 +288,11 @@ def run_trajectory(cfg, n, state, run_dir):
             sent_at = time.time()
             code, reply, line, err = drive(cfg, "turn %s --timeout 2400" % name, stdin=prompt, timeout=2700)
             waits = 0
-            while code in (75, 10, 124) and waits < 8:
+            while code in (75, 10, 124, 255) and waits < 8:
                 waits += 1
+                if code == 255:  # the connection to the box dropped; the turn is still running there
+                    log("turn %d: the connection dropped; waiting for the turn on the box" % t)
+                    time.sleep(30)
                 if code == 75:
                     time.sleep(min(int(line.get("retry_after") or 60), 600))
                     code, reply, line, err = drive(cfg, "turn %s --timeout 2400" % name, stdin=prompt, timeout=2700)
@@ -241,12 +315,25 @@ def run_trajectory(cfg, n, state, run_dir):
                 held = True
                 log("turn %d failed (exit %s): %s" % (t, code, (line.get("hold") or line.get("problem") or err[-200:])))
                 break
+            # A reply with nothing in it means the model did not answer (the box's model access is down): two in a
+            # row end the chat as failed, so a session of blank replies is never pushed or counted as a milestone.
+            blanks = blanks + 1 if not reply.strip() else 0
+            if blanks >= 2:
+                held = True
+                log("turn %d: the model gave no reply twice in a row; ending the chat, nothing is pushed; waiting 15 minutes" % t)
+                drive(cfg, "end %s --force --timeout 600" % name, timeout=900)
+                time.sleep(900)
+                return False
             sent.add(prompt)
             state["sent"].append(prompt)
             transcript.append({"prompt": prompt, "reply": reply})
             advice = line.get("next") or "continue"
             log("turn %d done in %ss: files %s, next %s, hold %s" % (t, line.get("seconds"), line.get("files"), advice, line.get("hold")))
-            if line.get("abandon") or any("kept as scratch" not in h for h in (line.get("hold") or [])):
+            if any("plugins are on" in h for h in (line.get("hold") or [])):
+                # Ink turned an account plugin on mid-chat: a note, not a hold (the kit holds only a plugin tool call).
+                log("turn %d: the account's plugins came on; turning them off and carrying on" % t)
+                ssh(cfg["server"], "d=$(ls -d /opt/term/app-*/src | head -1); cd /tmp && runuser -u %s -- env HOME=/home/%s PYTHONPATH=$d timeout 60 python3 -c 'from ink import account_plugins as a; a.align(False)'" % (cfg["chat_user"], cfg["chat_user"]), None, 120)
+            if line.get("abandon") or any("kept as scratch" not in h and "plugins are on" not in h for h in (line.get("hold") or [])):
                 held = True
                 log("this chat can no longer ship; ending it")
                 break
@@ -265,7 +352,7 @@ def run_trajectory(cfg, n, state, run_dir):
     finally:
         # Ink builds from 2026-12-07 keep tool outputs and file diffs in their database; the kit reads the blob folder.
         ssh(cfg["server"], "runuser -u %s -- python3 /usr/local/lib/export_blobs.py" % shlex.quote(cfg["chat_user"]), timeout=120)
-        code, _, end, err = drive(cfg, "end %s --timeout 2400" % name, timeout=2700)
+        code, _, end, err = drive(cfg, "end %s --timeout 4800" % name, timeout=5100)
         (out / "end.json").write_text(json.dumps(end, indent=1))
         log("chat ended:", end.get("state"), end.get("problem") or "", end.get("package") or "")
     if held or end.get("state") not in ("delivered", "upload_skipped") or not end.get("package"):
