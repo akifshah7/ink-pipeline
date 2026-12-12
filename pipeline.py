@@ -137,9 +137,14 @@ def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
     elif verdict and verdict["ask"] == "fix":
         parts.append("\nNEXT MESSAGE: something from your last ask is not right: " + verdict["problem"]
                      + " Say so in your own words, as someone who just read the reply and is pointing at what it says or shows, and ask for it to be put right and shown working.")
-    elif verdict and verdict["ask"] == "bigger" and cfg.get("ask") != "small":
+    elif verdict and verdict["ask"] == "bigger":
+        # Also for a project set to small asks: there the signal used to be dropped, and a session that fell behind
+        # stayed behind (minilog 2, 2026-12-12: 9 signals from turn 3, ended at 45 minutes).
         parts.append("\nNEXT MESSAGE: your asks so far were small. Ask now for the next whole piece of this session's goals, "
-                     "a complete feature end to end that touches several parts of the code, in one message.")
+                     "a complete feature end to end that touches several parts of the code, in one message. It has to come from the "
+                     "milestone you are working on now, never from a later one."
+                     + (" For this one message the rule of one small ask does not apply: take the next item of this session's "
+                        "goals that is not built yet and ask for all of it." if cfg.get("ask") == "small" else ""))
     elif advice == "widen":
         parts.append("\nNEXT MESSAGE: ask for something from this session's goals that touches other parts of the code "
                      "(another feature, its tests, its docs), not more polish of the same spot.")
@@ -149,22 +154,31 @@ def user_context(cfg, traj, n, notes, transcript, advice, last, verdict=None):
 
 
 CLAIM_SYSTEM = ("You check one message a developer is about to send to their coding assistant. The developer has never used "
-                "or watched the program: all they know is what the assistant wrote and showed earlier in the conversation. "
+                "or watched the program: all they know is what the assistant wrote and showed in this conversation, and what "
+                "their own notes from earlier work sessions say exists. "
                 "Answer with one JSON object and nothing else: "
                 '{"ok": true or false, "why": "<empty, or one plain sentence naming the words at fault>"}. '
                 "ok is false when the message (a) says or implies the developer saw, felt, tried, clicked, dragged, ran or "
                 "used the program or anything else themselves, or describes how it looked or behaved for them; or (b) reports "
-                "a fault, or states what a program or tool prints or does, that the assistant's earlier replies do not show. "
-                "Asking for something to be built, changed, shown, run or compared is always fine, and so is reacting to what "
-                "the assistant itself reported.")
+                "a fault, or states what a program or tool prints or does, that neither the assistant's replies nor the "
+                "developer's notes show. "
+                "Asking for something to be built, changed, shown, run or compared is always fine. So is reacting to what "
+                "the assistant itself reported anywhere in the conversation, and so is saying where the project stands when "
+                "the notes say the same (what exists, what was left unfinished).")
 
 
-def claim_check(text, transcript):
-    """Does the draft claim something its writer cannot know? One short model call; no answer counts as no finding."""
-    seen = "\n\n".join("ASSISTANT REPLY %d (end of it):\n%s" % (i, t["reply"][-2500:])
-                       for i, t in enumerate(transcript[-3:], 1)) or "(the conversation has not started; the assistant has shown nothing yet)"
+def claim_check(text, transcript, notes=None, empty=""):
+    """Does the draft claim something its writer cannot know? One short model call; no answer counts as no finding.
+    The check sees what the writer may know: the notes of earlier sessions (or the empty starting point), the end of
+    every reply of this session (briefly for older ones) and most of the last three."""
+    known = ("THE DEVELOPER'S NOTES FROM EARLIER WORK SESSIONS:\n" + "\n".join("Session %d: %s" % (i, s) for i, s in enumerate(notes, 1))) if notes \
+        else ("NO EARLIER WORK SESSIONS. The project starts as: " + (empty or "an empty project that prints its name") + ".")
+    older, recent = transcript[:-3], transcript[-3:]
+    seen = "\n\n".join(["ASSISTANT REPLY %d (end of it, shortened):\n%s" % (i, t["reply"][-900:]) for i, t in enumerate(older, 1)]
+                        + ["ASSISTANT REPLY %d (start and end of it):\n%s" % (i, t["reply"] if len(t["reply"]) <= 5000 else t["reply"][:1200] + "\n[...]\n" + t["reply"][-3800:])
+                           for i, t in enumerate(recent, len(older) + 1)]) or "(this conversation has not started; the assistant has shown nothing yet)"
     try:
-        answer = ask_model(CLAIM_SYSTEM, "WHAT THE ASSISTANT SHOWED SO FAR:\n%s\n\nTHE MESSAGE TO CHECK:\n%s" % (seen, text), tries=2)
+        answer = ask_model(CLAIM_SYSTEM, "%s\n\nWHAT THE ASSISTANT SHOWED SO FAR IN THIS CONVERSATION:\n%s\n\nTHE MESSAGE TO CHECK:\n%s" % (known, seen, text), tries=2)
         d = json.loads(re.search(r"\{.*\}", answer, re.S).group(0))
         return "" if d.get("ok", True) else (str(d.get("why") or "it claims something you could not know")[:240])
     except Exception:
@@ -194,7 +208,7 @@ def write_prompt(cfg, traj, n, notes, transcript, advice, last, sent, verdict=No
             why = ('it opens with "ok" again; you have opened with it too often lately. Open another way: react to the '
                    'result itself in a few words, or go straight to the ask')
         elif len(text) >= 25 and not bad and text not in sent:
-            why = claim_check(text, transcript)
+            why = claim_check(text, transcript, notes, cfg.get("empty", ""))
             if not why:
                 return text
             log("draft rejected by the claim check:", why)
@@ -330,6 +344,24 @@ def run_trajectory(cfg, n, state, run_dir):
     _c, got, _e = ssh(cfg["server"], "git -C %s -c safe.directory='*' rev-parse HEAD; "
                       "git -C %s -c safe.directory='*' status --porcelain | wc -l" % (proj, proj))
     got = got.split()
+    if len(got) == 2 and re.fullmatch(r"[0-9a-f]{40}", got[0]):
+        if not start.get("base"):
+            start["base"] = got[0]
+            (out / "start.json").write_text(json.dumps(start, indent=1))
+    cfg["_base"] = start.get("base") or ""
+    # A copy of the folder as the chat found it, kept where the chat user cannot read it: the checker measures the
+    # session against it. Against the starting commit alone, a project that is never committed on the box counts
+    # every earlier session's work again (minilog 2: 31 files measured, 17 its own).
+    if not start.get("base_dir") and not resume and start.get("project") and start.get("job"):
+        bd = "/root/.pipeline-base/" + os.path.basename(start["job"])
+        code, so, _e = ssh(cfg["server"], "test -e %s && echo there || { mkdir -p %s && cd %s && %s | rsync -a --from0 --files-from=- . %s/ && echo made; }"
+                           % (shlex.quote(bd), shlex.quote(bd), proj, checker.LIST_FILES, shlex.quote(bd)), timeout=600)
+        if code == 0 and so.strip() in ("made", "there"):   # there: made by a start of this same chat that died right after
+            start["base_dir"] = bd
+            (out / "start.json").write_text(json.dumps(start, indent=1))
+        else:
+            log("no copy of the starting folder was made (%s); the size is measured from the starting commit" % (so.strip() or code))
+    cfg["_base_dir"] = start.get("base_dir") or ""
     if not cfg.get("folder") and not resume and want and start.get("project") and (len(got) != 2 or got[0] != want or got[1] != "0"):
         log("the chat's folder %s is not the pushed project (%s, want %s): closing it and moving the folder aside"
             % (start["project"], " ".join(got)[:60], want[:7]))

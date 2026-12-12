@@ -11,12 +11,46 @@ A roadmap with no "floor" gets no verdict on size (the old behaviour)."""
 import json, re, shlex
 
 
+# Every file of the project that git does not ignore, build folders left out (run inside the project's folder).
+LIST_FILES = "git -c safe.directory='*' ls-files -co --exclude-standard -z -- . ':!build' ':!bin' ':!target' ':!scratch'"
+
+
+def measure_from_copy(ssh, cfg, project):
+    """Files and lines changed since the chat began, against the copy of the folder taken when it started
+    (cfg["_base_dir"]). None when there is no copy or the comparison fails."""
+    bd = cfg.get("_base_dir") or ""
+    if not re.fullmatch(r"/root/\.pipeline-base/[A-Za-z0-9._-]+", bd):
+        return None
+    cmd = ("test -d %s || exit 3; d=$(mktemp -d /root/.pipeline-now.XXXXXX) && cd %s && %s | rsync -a --from0 --files-from=- . \"$d\"/ && "
+           "cd /root && { git diff --no-index --numstat --no-renames %s \"$d\"; echo \"== $?\"; }; rm -rf \"$d\""
+           % (shlex.quote(bd), shlex.quote(project), LIST_FILES, shlex.quote(bd)))
+    code, out, _ = ssh(cfg["server"], cmd, timeout=300)
+    body, sep, status = out.rpartition("== ")
+    if code != 0 or not sep or status.strip() not in ("0", "1"):
+        return None
+    files = added = deleted = 0
+    for l in body.strip().splitlines():
+        p = l.split("\t")
+        if len(p) == 3:
+            files += 1
+            added += int(p[0]) if p[0].isdigit() else 0
+            deleted += int(p[1]) if p[1].isdigit() else 0
+    return {"files": files, "added": added, "deleted": deleted}
+
+
 def measure(ssh, cfg, project):
-    """Files and lines changed in the project since the chat began (its starting commit), build folders left out."""
+    """Files and lines changed in the project since the chat began, build folders left out: against the copy of the
+    starting folder when there is one, else against the starting commit."""
+    m = measure_from_copy(ssh, cfg, project)
+    if m is not None:
+        return m
     q = shlex.quote(project)
-    cmd = ("cd %s && runuser -u %s -- sh -c 'git --no-optional-locks diff --numstat $(git rev-parse -q --verify origin/HEAD || echo HEAD) -- . \":!build\" \":!bin\" \":!target\" \":!scratch\"; "
+    # From the commit the chat started on (cfg["_base"], set by the orchestrator): against HEAD alone, work the agent
+    # commits itself measures as nothing (miniterm 1 and 3, minicad 4: 0 files after 9 prompts).
+    base = cfg.get("_base") if re.fullmatch(r"[0-9a-f]{40}", cfg.get("_base") or "") else "$(git rev-parse -q --verify origin/HEAD || echo HEAD)"
+    cmd = ("cd %s && runuser -u %s -- sh -c 'git --no-optional-locks diff --numstat %s -- . \":!build\" \":!bin\" \":!target\" \":!scratch\"; "
            "echo ==; git --no-optional-locks ls-files --others --exclude-standard | while read f; do printf \"%%s\\t\" \"$(wc -l < \"$f\" 2>/dev/null || echo 0)\"; echo \"$f\"; done'"
-           % (q, shlex.quote(cfg["chat_user"])))
+           % (q, shlex.quote(cfg["chat_user"]), base))
     code, out, _ = ssh(cfg["server"], cmd, timeout=120)
     files = added = deleted = 0
     if code != 0:
@@ -37,12 +71,18 @@ def measure(ssh, cfg, project):
 
 
 def review(ask_model, prompt, reply):
-    """Did the last reply do what was asked? One short model call; a failure to answer counts as no finding."""
+    """Did the last reply do what was asked? One short model call; a failure to answer counts as no finding.
+    A long reply is shown from both ends: results are often reported near the top and left out of the closing list
+    (4 of 20 "not done" verdicts were wrong for that reason, replay of 2026-12-12)."""
     system = ("You check a coding assistant's reply against what its user asked. Answer with one JSON object and nothing else: "
               '{"done": true or false, "problem": "<empty, or one plain sentence a user would say: what was not done, is broken, or was only claimed without being shown>"}. '
-              "done is false only when the reply itself shows the ask was skipped, left half done, failing, or not checked at all.")
+              "done is false only when the reply itself shows the ask was skipped, left half done, failing, or not checked at all: "
+              "for example when it admits that part of what was asked still does not work or was left as an open item. "
+              "Something is not missing just because the closing summary leaves it out: look for it in the rest of the reply "
+              "first. The middle of a long reply may be cut from what you see.")
+    shown = reply if len(reply) <= 9000 else reply[:3000] + "\n[... middle of the reply cut ...]\n" + reply[-6000:]
     try:
-        text = ask_model(system, "THE USER ASKED:\n%s\n\nTHE ASSISTANT'S REPLY (end of it):\n%s" % (prompt, reply[-4000:]), tries=2)
+        text = ask_model(system, "THE USER ASKED:\n%s\n\nTHE ASSISTANT'S REPLY:\n%s" % (prompt, shown), tries=2)
         d = json.loads(re.search(r"\{.*\}", text, re.S).group(0))
         return {"done": bool(d.get("done", True)), "problem": str(d.get("problem") or "")[:300]}
     except Exception:
